@@ -1,8 +1,9 @@
 from datetime import datetime
-
-from sqlalchemy import DateTime, ForeignKey, String, Numeric
-from sqlalchemy.orm import Mapped, mapped_column
 from decimal import Decimal
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Numeric, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from backend.database import Base
 from backend.utils.time import now_ist
 
@@ -10,11 +11,19 @@ from backend.utils.time import now_ist
 class Vessel(Base):
     __tablename__ = "vessels"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(
+        primary_key=True,
+    )
 
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id"),
         nullable=False,
+        index=True,
+    )
+
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id"),
+        nullable=True,
         index=True,
     )
 
@@ -28,7 +37,13 @@ class Vessel(Base):
         nullable=True,
     )
 
+    vessel_type: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+
     is_active: Mapped[bool] = mapped_column(
+        Boolean,
         nullable=False,
         default=True,
     )
@@ -43,4 +58,12 @@ class Vessel(Base):
         Numeric(12, 3),
         nullable=False,
         default=Decimal("0"),
+    )
+
+    project = relationship(
+        "Project",
+    )
+
+    site = relationship(
+        "Site",
     )
