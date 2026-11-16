@@ -4014,6 +4014,7 @@ const VESSEL_TYPES = [
   "Dredge Pump Boat",
   "Tanker",
   "Pontoon",
+  "Hopper Barge",
 ];
 
 
