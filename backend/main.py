@@ -28,6 +28,7 @@ from backend.database import SessionLocal
 from backend.services.bootstrap_service  import BootstrapService
 from backend.config import settings
 from backend.routes.shift_attachments import router as shift_attachments_router
+from backend.routes.shift_archive import router as shift_archive_router
 from backend.routes.site import router as site_router
 from backend.routes.iot import router as iot_router
 from backend.services.iot_service import IotService
@@ -131,6 +132,8 @@ app.include_router(reports.router)
 app.include_router(backup_router)
 
 app.include_router(shift_attachments_router)
+
+app.include_router(shift_archive_router)
 
 app.include_router(iot_router)
 

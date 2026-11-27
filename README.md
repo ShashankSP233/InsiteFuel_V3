@@ -18,6 +18,7 @@ The application is designed for deployment on an internal Windows server and use
 - [Technology Stack](#technology-stack)
 - [Database](#database)
 - [Shift Management](#shift-management)
+- [Admin Shift Archive](#admin-shift-archive)
 - [Fuel Management](#fuel-management)
 - [Fuel Transfers](#fuel-transfers)
 - [Transfer Notes](#transfer-notes)
@@ -458,6 +459,13 @@ A shift has a status, with `OPEN` being the state in which operational informati
 Certain records and validations are tied directly to the shift.
 
 The system validates shift requirements before allowing a shift to close.
+
+## Admin shift archive
+
+Administrators can download a ZIP of shifts by selecting an inclusive date
+range and one or more vessels. The archive is organized by vessel and shift;
+each shift folder contains a `shift_details.csv` report and its linked
+attachments, including soundings, bills, and transfer notes.
 
 ---
 
