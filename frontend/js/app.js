@@ -211,7 +211,7 @@ async function init() {
     x.style.display = ["MANAGER", "ADMIN"].includes(me.role) ? "" : "none";
   });
   await loadMaster();
-  ["shiftDate", "productionDate", "soundingDate", "dashTo", "transferDate", "adminShiftFrom", "adminShiftTo"].forEach(
+  ["shiftDate", "productionDate", "soundingDate", "dashTo", "transferDate", "adminShiftFrom", "adminShiftTo", "shiftArchiveFrom", "shiftArchiveTo"].forEach(
     (id) => ($(id).value = today()),
   );
   if ($("issueDate")) $("issueDate").value = today();
@@ -346,6 +346,7 @@ async function loadMaster() {
 
   renderMasters();
   renderChartVessels();
+  renderShiftArchiveVessels();
 }
 
 async function createProject() {
@@ -2152,6 +2153,110 @@ function renderChartVessels() {
     .join("");
 
   updateChartVesselSummary();
+}
+
+function showAdminShiftSubtab(view) {
+  const showArchive = view === "archive";
+  $("adminShiftManageView").classList.toggle("hidden", showArchive);
+  $("adminShiftArchiveView").classList.toggle("hidden", !showArchive);
+  document.querySelectorAll("[data-admin-shift-subtab]").forEach((button) => {
+    const active = button.dataset.adminShiftSubtab === view;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+}
+
+function renderShiftArchiveVessels() {
+  const container = $("shiftArchiveVesselChecks");
+  if (!container) return;
+
+  if (!vessels.length) {
+    container.innerHTML = '<div class="muted">No vessels available.</div>';
+    updateShiftArchiveVesselSummary();
+    return;
+  }
+
+  container.innerHTML = vessels.map((vessel) => `
+    <label class="vessel-checkbox-item">
+      <input type="checkbox" value="${Number(vessel.id)}" onchange="updateShiftArchiveVesselSummary()">
+      <span>${esc(vessel.name)}${vessel.is_active === false ? " (inactive)" : ""}</span>
+    </label>
+  `).join("");
+  updateShiftArchiveVesselSummary();
+}
+
+function getSelectedShiftArchiveVessels() {
+  return Array.from(
+    document.querySelectorAll('#shiftArchiveVesselChecks input[type="checkbox"]:checked'),
+  )
+    .map((checkbox) => Number(checkbox.value))
+    .filter((id) => Number.isInteger(id) && id > 0);
+}
+
+function updateShiftArchiveVesselSummary() {
+  const summary = $("shiftArchiveVesselSummary");
+  if (!summary) return;
+  const count = getSelectedShiftArchiveVessels().length;
+  summary.textContent = count
+    ? `${count} vessel${count === 1 ? "" : "s"} selected.`
+    : "No vessels selected.";
+}
+
+function selectAllShiftArchiveVessels() {
+  document
+    .querySelectorAll('#shiftArchiveVesselChecks input[type="checkbox"]')
+    .forEach((checkbox) => {
+      checkbox.checked = true;
+    });
+  updateShiftArchiveVesselSummary();
+}
+
+function clearShiftArchiveVessels() {
+  document
+    .querySelectorAll('#shiftArchiveVesselChecks input[type="checkbox"]')
+    .forEach((checkbox) => {
+      checkbox.checked = false;
+    });
+  updateShiftArchiveVesselSummary();
+}
+
+async function downloadShiftArchive() {
+  const button = $("downloadShiftArchiveButton");
+  try {
+    const fromDate = $("shiftArchiveFrom").value;
+    const toDate = $("shiftArchiveTo").value;
+    const vesselIds = getSelectedShiftArchiveVessels();
+    if (!fromDate || !toDate) throw Error("Select both a start date and an end date.");
+    if (fromDate > toDate) throw Error("Start date cannot be after end date.");
+    if (!vesselIds.length) throw Error("Select at least one vessel.");
+
+    const query = new URLSearchParams({ from_date: fromDate, to_date: toDate });
+    vesselIds.forEach((vesselId) => query.append("vessel_ids", String(vesselId)));
+    button.disabled = true;
+    const response = await fetch(`/api/admin/shift-archive.zip?${query}`, {
+      headers: { Authorization: `Bearer ${token()}` },
+    });
+    if (!response.ok) {
+      if (response.status === 401) {
+        sessionStorage.removeItem("insitefuel.session");
+        showLogin();
+      }
+      const body = await response.json().catch(() => null);
+      throw Error(body?.detail || "Shift archive download failed.");
+    }
+
+    const objectUrl = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = `shifts_${fromDate}_${toDate}.zip`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    message("Shift archive downloaded.", "success");
+  } catch (error) {
+    message(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 

@@ -1304,11 +1304,39 @@
              ============================================================ -->
 
         <section id="adminShifts" class="tabPage hidden">
-          <div class="card">
-            <div class="section-head">
-              <span class="dot"></span>
-              Find shifts
-            </div>
+          <div class="subtab-bar" role="tablist" aria-label="Shift management views">
+            <button
+              type="button"
+              class="subtab-btn active"
+              role="tab"
+              id="adminShiftManageTab"
+              aria-selected="true"
+              aria-controls="adminShiftManageView"
+              data-admin-shift-subtab="manage"
+              onclick="showAdminShiftSubtab('manage')"
+            >
+              Manage shifts
+            </button>
+            <button
+              type="button"
+              class="subtab-btn"
+              role="tab"
+              id="adminShiftArchiveTab"
+              aria-selected="false"
+              aria-controls="adminShiftArchiveView"
+              data-admin-shift-subtab="archive"
+              onclick="showAdminShiftSubtab('archive')"
+            >
+              Download shift archive
+            </button>
+          </div>
+
+          <div id="adminShiftManageView" role="tabpanel" aria-labelledby="adminShiftManageTab">
+            <div class="card">
+              <div class="section-head">
+                <span class="dot"></span>
+                Find shifts
+              </div>
 
             <div class="grid">
               <div>
@@ -1569,6 +1597,46 @@
               <button class="btn btn-primary mt8" onclick="reopenAdminShift()">
                 Reopen Shift
               </button>
+            </div>
+          </div>
+          </div>
+          <div id="adminShiftArchiveView" class="hidden" role="tabpanel" aria-labelledby="adminShiftArchiveTab">
+            <div class="card">
+              <div class="section-head">
+                <span class="dot"></span>
+                Download shift archive
+              </div>
+              <div class="grid">
+                <div>
+                  <label for="shiftArchiveFrom">Start date</label>
+                  <input id="shiftArchiveFrom" type="date">
+                </div>
+                <div>
+                  <label for="shiftArchiveTo">End date</label>
+                  <input id="shiftArchiveTo" type="date">
+                </div>
+              </div>
+              <div class="mt8">
+                <label>Vessels</label>
+                <div class="chart-vessel-toolbar">
+                  <button type="button" class="btn btn-sm" onclick="selectAllShiftArchiveVessels()">
+                    Select All
+                  </button>
+                  <button type="button" class="btn btn-sm" onclick="clearShiftArchiveVessels()">
+                    Clear All
+                  </button>
+                  <span id="shiftArchiveVesselSummary" class="muted">No vessels selected.</span>
+                </div>
+                <div id="shiftArchiveVesselChecks" class="chart-vessel-checks vessel-checkbox-grid"></div>
+              </div>
+              <div class="flex mt8">
+                <button id="downloadShiftArchiveButton" class="btn btn-primary" onclick="downloadShiftArchive()">
+                  Download ZIP
+                </button>
+              </div>
+              <div class="note mt8">
+                The ZIP contains one folder per vessel and shift, with shift details in a CSV and linked sounding, bill, and transfer files.
+              </div>
             </div>
           </div>
         </section>
