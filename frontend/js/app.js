@@ -217,6 +217,8 @@ async function init() {
   if ($("issueDate")) $("issueDate").value = today();
   $("transferReportFrom").value = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
   $("transferReportTo").value = today();
+  $("issueReportFrom").value = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+  $("issueReportTo").value = today();
   $("shiftFuelReportFrom").value = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
   $("shiftFuelReportTo").value = today();
   if ($("chartFrom")) {
@@ -325,6 +327,8 @@ async function loadMaster() {
   select("issueSourceVessel", vessels);
   $("issueSourceVessel").insertAdjacentHTML("afterbegin", '<option value="" selected>Select source vessel</option>');
   $("transferReportVessel").innerHTML = '<option value="">All vessels</option>' +
+    vessels.map((vessel) => `<option value="${vessel.id}">${esc(vessel.name)}</option>`).join("");
+  $("issueReportVessel").innerHTML = '<option value="">All vessels</option>' +
     vessels.map((vessel) => `<option value="${vessel.id}">${esc(vessel.name)}</option>`).join("");
   select("shiftFuelReportVessel", vessels, "name", true);
   populateFuelSources();
@@ -1228,14 +1232,59 @@ async function exportTransferReport() {
 }
 
 function showTransferView(view) {
-  if (view === "report" && me?.role !== "ADMIN") return;
+  if (["report", "issue-report"].includes(view) && me?.role !== "ADMIN") return;
   $("transferRegisterView").classList.toggle("hidden", view !== "register");
   $("transferIssuesView").classList.toggle("hidden", view !== "issues");
   $("transferReportView").classList.toggle("hidden", view !== "report");
+  $("fuelIssueReportView").classList.toggle("hidden", view !== "issue-report");
   document.querySelectorAll("[data-transfer-view]").forEach((button) =>
     button.classList.toggle("active", button.dataset.transferView === view));
   if (view === "report") loadTransferReport().catch((error) => message(error.message, "error"));
+  if (view === "issue-report") loadFuelIssueReport().catch((error) => message(error.message, "error"));
   if (view === "issues") loadFuelIssues().catch((error) => message(error.message, "error"));
+}
+
+function fuelIssueReportQuery() {
+  const query = new URLSearchParams();
+  const fromDate = $("issueReportFrom").value;
+  const toDate = $("issueReportTo").value;
+  const status = $("issueReportStatus").value;
+  const vesselId = $("issueReportVessel").value;
+  if (fromDate) query.set("from_date", fromDate);
+  if (toDate) query.set("to_date", toDate);
+  if (status) query.set("status", status);
+  if (vesselId) query.set("vessel_id", vesselId);
+  return query.toString();
+}
+
+async function loadFuelIssueReport() {
+  if (me?.role !== "ADMIN") throw Error("Only an administrator can view fuel issue reports.");
+  const rows = await api(`/api/issues/admin/report?${fuelIssueReportQuery()}`);
+  const total = rows.reduce((sum, row) => sum + n(row.quantity), 0);
+  $("issueReportStatusMessage").textContent = `${rows.length} issue${rows.length === 1 ? "" : "s"} found; ${litres(total)} L total.`;
+  table("issueReportList", ["ID", "Source", "Shift date", "Shift", "Receiving vessel", "Quantity (L)", "Status", "Notes", "Admin remark"], rows.map((row) => [
+    row.id, esc(row.source_vessel), formatDateOnly(row.shift_date), esc(row.shift),
+    esc(row.receiving_vessel), litres(row.quantity), esc(row.status),
+    esc(row.notes || "—"), esc(row.admin_remark || "—"),
+  ]));
+}
+
+async function exportFuelIssueReport() {
+  try {
+    if (me?.role !== "ADMIN") throw Error("Only an administrator can export fuel issue reports.");
+    const response = await fetch(`/api/issues/admin/report.csv?${fuelIssueReportQuery()}`, {
+      headers: { Authorization: `Bearer ${token()}` },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw Error(body?.detail || "Fuel issue export failed.");
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = "insitefuel_issues.csv";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  } catch (error) { message(error.message, "error"); }
 }
 
 async function resolveIssueShift() {
