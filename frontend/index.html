@@ -447,6 +447,7 @@
           <div class="subtab-bar" role="tablist" aria-label="Transfers views">
             <button class="subtab-btn active" data-transfer-view="register">Transfer register</button>
             <button class="subtab-btn" data-transfer-view="issues">Fuel issues</button>
+            <button class="subtab-btn admin-only" data-transfer-view="issue-report">Fuel issue report</button>
             <button class="subtab-btn admin-only" data-transfer-view="report">Admin transfer report</button>
           </div>
 
@@ -571,6 +572,22 @@
               <button class="btn mt8" onclick="exportTransferReport()">Export CSV</button>
               <div id="transferReportStatusMessage" class="note"></div>
               <div id="transferReportList" class="table-wrap mt8"></div>
+            </div>
+          </div>
+
+          <div id="fuelIssueReportView" class="hidden admin-only">
+            <div class="card">
+              <div class="section-head"><span class="dot"></span>Fuel issue report</div>
+              <div class="grid">
+                <div><label>From shift date</label><input id="issueReportFrom" type="date" /></div>
+                <div><label>To shift date</label><input id="issueReportTo" type="date" /></div>
+                <div><label>Status</label><select id="issueReportStatus"><option value="">All statuses</option><option>PENDING</option><option>APPROVED</option><option>REJECTED</option></select></div>
+                <div><label>Source vessel</label><select id="issueReportVessel"><option value="">All vessels</option></select></div>
+              </div>
+              <button class="btn btn-primary mt8" onclick="loadFuelIssueReport()">Apply filters</button>
+              <button class="btn mt8" onclick="exportFuelIssueReport()">Export CSV</button>
+              <div id="issueReportStatusMessage" class="note"></div>
+              <div id="issueReportList" class="table-wrap mt8"></div>
             </div>
           </div>
 
