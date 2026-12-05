@@ -13,6 +13,8 @@ let me,
   equipment = [],
   currentUsers = [],
   activeShift,
+  engineRowSequence = 0,
+  engineDefaultShiftDate = "",
   adminSelectedShift,
   adminEngineEvents = [],
   adminEditingEngineEventId = null,
@@ -517,6 +519,7 @@ async function openShift() {
       });
     }
     activeShift = s;
+    setEngineRowsShiftDate(s.shift_date);
     $("openingFuel").value = s.opening_fuel;
     populateShiftProductionFields();
     updateOpeningFuelPermission();
@@ -556,6 +559,7 @@ async function establishInitialOpening() {
       }),
     });
     activeShift = s;
+    setEngineRowsShiftDate(s.shift_date);
     $("openingFuel").value = s.opening_fuel;
     updateOpeningFuelPermission();
     message(`Initial opening created for shift #${s.id}.`, "success");
@@ -567,14 +571,8 @@ async function establishInitialOpening() {
   }
 }
 async function refreshShiftEquipment() {
-  const v = $("shiftVessel").value;
-
-  select(
-    "engineEquipment",
-    equipment.filter((x) => String(x.vessel_id) === String(v)),
-  );
-
   activeShift = undefined;
+  resetEngineRows();
   $("shiftReport").innerHTML = "";
   $("attachmentList").innerHTML = "";
   clearShiftProductionFields();
@@ -836,85 +834,187 @@ async function addEngine() {
       throw Error("Open or load a shift first.");
     }
 
-    const startValue = $("engineStart").value;
-    const stopValue = $("engineStop").value;
-    const consumption = n($("engineConsumption").value);
+    const rows = [...$("engineRows").querySelectorAll(".engine-entry")];
+    if (!rows.length) throw Error("Add at least one engine event row.");
 
-    if (!startValue || !stopValue) {
-      throw Error("Enter both engine start and stop times.");
-    }
+    const events = rows.map((row, index) => {
+      const field = (name) => row.querySelector(`[data-field="${name}"]`);
+      const equipmentId = n(field("equipment").value);
+      const startDate = field("start-date").value;
+      const startTime = field("start-time").value;
+      const stopDate = field("stop-date").value;
+      const stopTime = field("stop-time").value;
+      const consumption = n(field("consumption").value);
 
-    if (consumption <= 0) {
-      throw Error("Engine consumption must be greater than zero.");
-    }
+      if (!equipmentId) throw Error(`Row ${index + 1}: select equipment.`);
+      if (!startDate || !startTime || !stopDate || !stopTime) {
+        throw Error(`Row ${index + 1}: enter both start and stop dates and times.`);
+      }
+      if (consumption <= 0) {
+        throw Error(`Row ${index + 1}: consumption must be greater than zero.`);
+      }
 
-    const start = new Date(startValue);
-    const stop = new Date(stopValue);
+      const start = new Date(`${startDate}T${startTime}`);
+      const stop = new Date(`${stopDate}T${stopTime}`);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(stop.getTime())) {
+        throw Error(`Row ${index + 1}: invalid start or stop date/time.`);
+      }
+      if (stop <= start) {
+        throw Error(`Row ${index + 1}: stop must be after start.`);
+      }
 
-    if (Number.isNaN(start.getTime()) || Number.isNaN(stop.getTime())) {
-      throw Error("Invalid engine start or stop time.");
-    }
-
-    if (stop <= start) {
-      throw Error("Engine stop time must be after start time.");
-    }
-
-    const hours = (stop - start) / 3600000;
-
-    if (hours <= 0) {
-      throw Error("Engine duration must be greater than zero.");
-    }
-
-    const lph = consumption / hours;
-
-    await api("/api/engine/event", {
-      method: "POST",
-      body: JSON.stringify({
-        equipment_id: n($("engineEquipment").value),
-        shift_id: activeShift.id,
-        start_time: start.toISOString(),
-        stop_time: stop.toISOString(),
-        lph_rate: Number(lph.toFixed(3)),
-        consumption,
-        remarks: $("engineRemarks").value.trim() || null,
-      }),
+      const hours = (stop - start) / 3600000;
+      const lph = consumption / hours;
+      return {
+        element: row,
+        payload: {
+          equipment_id: equipmentId,
+          shift_id: activeShift.id,
+          start_time: start.toISOString(),
+          stop_time: stop.toISOString(),
+          lph_rate: Number(lph.toFixed(3)),
+          consumption,
+          remarks: field("remarks").value.trim() || null,
+        },
+      };
     });
 
-    message(
-      `Engine event recorded: ${litres(consumption)} L over ${hours.toFixed(2)} hours (${Math.round(lph).toLocaleString()} L/hr).`,
-      "success",
-    );
+    let saved = 0;
+    const saveButton = $("saveEngineEventsButton");
+    saveButton.disabled = true;
+    try {
+      for (const event of events) {
+        try {
+          await api("/api/engine/event", {
+            method: "POST",
+            body: JSON.stringify(event.payload),
+          });
+          event.element.remove();
+          saved += 1;
+        } catch (error) {
+          if (saved) {
+            message(
+              `${saved} engine event${saved === 1 ? "" : "s"} saved. The remaining rows were not saved: ${error.message}`,
+              "error",
+            );
+            await loadShiftReport();
+            return;
+          }
+          throw error;
+        }
+      }
+    } finally {
+      saveButton.disabled = false;
+    }
 
-    $("engineStart").value = "";
-    $("engineStop").value = "";
-    $("engineConsumption").value = "";
-    $("engineLphCalculated").value = "";
-    $("engineRemarks").value = "";
-
-    $("engineCalculation").classList.add("hidden");
-
+    message(`${saved} engine event${saved === 1 ? "" : "s"} recorded.`, "success");
+    resetEngineRows();
     await loadShiftReport();
   } catch (e) {
     message(e.message, "error");
   }
 }
 
-function calculateEngineRate() {
-  const startValue = $("engineStart").value;
-  const stopValue = $("engineStop").value;
-  const consumption = n($("engineConsumption").value);
+function addEngineRow() {
+  const rowId = ++engineRowSequence;
+  const shiftDate = activeShift?.shift_date || $("shiftDate").value;
+  const vesselId = $("shiftVessel").value;
+  const choices = equipment.filter(
+    (item) =>
+      String(item.vessel_id) === String(vesselId) &&
+      item.is_active !== false,
+  );
+  const row = document.createElement("div");
+  row.className = "engine-entry grid mt8";
+  row.id = `engine-row-${rowId}`;
+  row.innerHTML = `
+    <div>
+      <label for="engine-equipment-${rowId}">Equipment</label>
+      <select id="engine-equipment-${rowId}" data-field="equipment">
+        ${choices.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join("")}
+      </select>
+    </div>
+    <div>
+      <label for="engine-start-date-${rowId}">Start date</label>
+      <input id="engine-start-date-${rowId}" data-field="start-date" type="date" value="${esc(shiftDate)}" oninput="calculateEngineRate(${rowId})">
+    </div>
+    <div>
+      <label for="engine-start-time-${rowId}">Start time</label>
+      <input id="engine-start-time-${rowId}" data-field="start-time" type="time" oninput="calculateEngineRate(${rowId})">
+    </div>
+    <div>
+      <label for="engine-stop-date-${rowId}">Stop date</label>
+      <input id="engine-stop-date-${rowId}" data-field="stop-date" type="date" value="${esc(shiftDate)}" oninput="calculateEngineRate(${rowId})">
+    </div>
+    <div>
+      <label for="engine-stop-time-${rowId}">Stop time</label>
+      <input id="engine-stop-time-${rowId}" data-field="stop-time" type="time" oninput="calculateEngineRate(${rowId})">
+    </div>
+    <div>
+      <label for="engine-consumption-${rowId}">Consumption (L)</label>
+      <input id="engine-consumption-${rowId}" data-field="consumption" type="number" min="0" step="0.001" oninput="calculateEngineRate(${rowId})">
+    </div>
+    <div>
+      <label for="engine-rate-${rowId}">Calculated L/hr</label>
+      <input id="engine-rate-${rowId}" data-field="rate" type="number" readonly>
+    </div>
+    <div>
+      <label for="engine-remarks-${rowId}">Remarks</label>
+      <input id="engine-remarks-${rowId}" data-field="remarks">
+    </div>
+    <div class="engine-row-actions">
+      <button class="btn btn-ghost" type="button" onclick="removeEngineRow(${rowId})">Remove</button>
+      <span id="engine-calculation-${rowId}" class="note hidden"></span>
+    </div>`;
+  $("engineRows").appendChild(row);
+  return row;
+}
 
-  const display = $("engineCalculation");
-  const lphField = $("engineLphCalculated");
+function resetEngineRows() {
+  const rows = $("engineRows");
+  if (!rows) return;
+  rows.innerHTML = "";
+  engineDefaultShiftDate = activeShift?.shift_date || $("shiftDate").value;
+  addEngineRow();
+}
 
-  if (!startValue || !stopValue || consumption <= 0) {
+function removeEngineRow(rowId) {
+  const row = $(`engine-row-${rowId}`);
+  if (row) row.remove();
+  if (!$("engineRows").querySelector(".engine-entry")) addEngineRow();
+}
+
+function setEngineRowsShiftDate(date) {
+  const previousDate = engineDefaultShiftDate;
+  $("engineRows").querySelectorAll(".engine-entry").forEach((row) => {
+    ["start-date", "stop-date"].forEach((fieldName) => {
+      const field = row.querySelector(`[data-field="${fieldName}"]`);
+      if (!field.value || field.value === previousDate) field.value = date;
+    });
+  });
+  engineDefaultShiftDate = date;
+}
+
+function calculateEngineRate(rowId) {
+  const row = $(`engine-row-${rowId}`);
+  if (!row) return;
+  const field = (name) => row.querySelector(`[data-field="${name}"]`);
+  const startDate = field("start-date").value;
+  const startTime = field("start-time").value;
+  const stopDate = field("stop-date").value;
+  const stopTime = field("stop-time").value;
+  const consumption = n(field("consumption").value);
+  const display = $(`engine-calculation-${rowId}`);
+  const lphField = field("rate");
+
+  if (!startDate || !startTime || !stopDate || !stopTime || consumption <= 0) {
     lphField.value = "";
     display.classList.add("hidden");
     return;
   }
 
-  const start = new Date(startValue);
-  const stop = new Date(stopValue);
+  const start = new Date(`${startDate}T${startTime}`);
+  const stop = new Date(`${stopDate}T${stopTime}`);
 
   if (
     Number.isNaN(start.getTime()) ||
@@ -931,7 +1031,7 @@ function calculateEngineRate() {
 
   lphField.value = String(Math.round(lph));
 
-  display.textContent = `Calculated ${hours.toFixed(2)} hours × ${Math.round(lph).toLocaleString()} L/hr = ${litres(consumption)} L`;
+  display.textContent = `Calculated ${hours.toFixed(2)} hours × ${Math.round(lph).toLocaleString()} L/hr`;
 
   display.classList.remove("hidden");
 }

@@ -267,66 +267,20 @@
               3 — Engine Consumption
             </div>
 
-            <div class="grid">
-
-              <div>
-                <label>Equipment</label>
-                <select id="engineEquipment"></select>
-              </div>
-
-              <div>
-                <label>Start</label>
-                <input
-                  id="engineStart"
-                  type="datetime-local"
-                  oninput="calculateEngineRate()"
-                >
-              </div>
-
-              <div>
-                <label>Stop</label>
-                <input
-                  id="engineStop"
-                  type="datetime-local"
-                  oninput="calculateEngineRate()"
-                >
-              </div>
-
-              <div>
-                <label>Consumption (L)</label>
-                <input
-                  id="engineConsumption"
-                  type="number"
-                  min="0"
-                  step="0.001"
-                  oninput="calculateEngineRate()"
-                >
-              </div>
-
-              <div>
-                <label>Calculated L/hr</label>
-                <input
-                  id="engineLphCalculated"
-                  type="number"
-                  readonly
-                >
-              </div>
-
-              <div>
-                <label>Remarks</label>
-                <input id="engineRemarks">
-              </div>
-
+            <div id="engineRows"></div>
+            <div class="note mt8">
+              Start and stop dates default to the selected shift date. Enter
+              times to calculate the engine running rate.
             </div>
 
-            <div id="engineCalculation" class="note hidden"></div>
-
-            <button
-              class="btn btn-primary mt8"
-              onclick="addEngine()"
-            >
-              Add Engine Event
-            </button>
+            <div class="flex mt8">
+              <button class="btn btn-ghost" onclick="addEngineRow()">
+                Add Row
+              </button>
+              <button id="saveEngineEventsButton" class="btn btn-primary" onclick="addEngine()">
+                Save Engine Events
+              </button>
+            </div>
           </div>
 
 
