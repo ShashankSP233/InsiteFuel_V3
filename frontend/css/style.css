@@ -178,6 +178,58 @@ body {
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 8px;
 }
+.engine-section-head > span:nth-child(2) {
+  margin-right: auto;
+}
+.engine-section-head .btn {
+  margin: -4px 0;
+  background: var(--green);
+  color: #fff;
+  border-color: var(--green);
+}
+.engine-section-head .btn:hover {
+  background: #095631;
+  border-color: #095631;
+}
+.engine-entry {
+  position: relative;
+}
+.engine-entry-fields.grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-items: end;
+}
+.engine-row-remove {
+  position: absolute;
+  top: 21px;
+  right: -56px;
+  width: 32px;
+  height: 32px;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--red);
+  font-size: 28px;
+  line-height: 1;
+  text-transform: none;
+}
+.engine-row-remove:hover {
+  background: transparent;
+  color: #7f1d1d;
+}
+.engine-calculation {
+  grid-column: 1 / -1;
+}
+@media (max-width: 900px) {
+  .engine-entry-fields.grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .engine-entry-fields.grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 
 /* ── Form fields ── */
 label {

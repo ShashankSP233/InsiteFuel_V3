@@ -840,22 +840,20 @@ async function addEngine() {
     const events = rows.map((row, index) => {
       const field = (name) => row.querySelector(`[data-field="${name}"]`);
       const equipmentId = n(field("equipment").value);
-      const startDate = field("start-date").value;
-      const startTime = field("start-time").value;
-      const stopDate = field("stop-date").value;
-      const stopTime = field("stop-time").value;
+      const startValue = field("start").value;
+      const stopValue = field("stop").value;
       const consumption = n(field("consumption").value);
 
       if (!equipmentId) throw Error(`Row ${index + 1}: select equipment.`);
-      if (!startDate || !startTime || !stopDate || !stopTime) {
-        throw Error(`Row ${index + 1}: enter both start and stop dates and times.`);
+      if (!startValue || !stopValue) {
+        throw Error(`Row ${index + 1}: enter both engine start and stop date/times.`);
       }
       if (consumption <= 0) {
         throw Error(`Row ${index + 1}: consumption must be greater than zero.`);
       }
 
-      const start = new Date(`${startDate}T${startTime}`);
-      const stop = new Date(`${stopDate}T${stopTime}`);
+      const start = new Date(startValue);
+      const stop = new Date(stopValue);
       if (Number.isNaN(start.getTime()) || Number.isNaN(stop.getTime())) {
         throw Error(`Row ${index + 1}: invalid start or stop date/time.`);
       }
@@ -925,47 +923,39 @@ function addEngineRow() {
       item.is_active !== false,
   );
   const row = document.createElement("div");
-  row.className = "engine-entry grid mt8";
+  row.className = "engine-entry mt8";
   row.id = `engine-row-${rowId}`;
   row.innerHTML = `
-    <div>
-      <label for="engine-equipment-${rowId}">Equipment</label>
-      <select id="engine-equipment-${rowId}" data-field="equipment">
-        ${choices.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join("")}
-      </select>
+    <div class="engine-entry-fields grid">
+      <div>
+        <label for="engine-equipment-${rowId}">Equipment</label>
+        <select id="engine-equipment-${rowId}" data-field="equipment">
+          ${choices.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join("")}
+        </select>
+      </div>
+      <div>
+        <label for="engine-start-${rowId}">Start</label>
+        <input id="engine-start-${rowId}" data-field="start" type="datetime-local" value="${esc(shiftDate)}T00:00" oninput="calculateEngineRate(${rowId})">
+      </div>
+      <div>
+        <label for="engine-stop-${rowId}">Stop</label>
+        <input id="engine-stop-${rowId}" data-field="stop" type="datetime-local" value="${esc(shiftDate)}T00:00" oninput="calculateEngineRate(${rowId})">
+      </div>
+      <div>
+        <label for="engine-consumption-${rowId}">Consumption (L)</label>
+        <input id="engine-consumption-${rowId}" data-field="consumption" type="number" min="0" step="0.001" oninput="calculateEngineRate(${rowId})">
+      </div>
+      <div>
+        <label for="engine-rate-${rowId}">Calculated L/hr</label>
+        <input id="engine-rate-${rowId}" data-field="rate" type="number" readonly>
+      </div>
+      <div>
+        <label for="engine-remarks-${rowId}">Remarks</label>
+        <input id="engine-remarks-${rowId}" data-field="remarks">
+      </div>
+      <span id="engine-calculation-${rowId}" class="note hidden engine-calculation"></span>
     </div>
-    <div>
-      <label for="engine-start-date-${rowId}">Start date</label>
-      <input id="engine-start-date-${rowId}" data-field="start-date" type="date" value="${esc(shiftDate)}" oninput="calculateEngineRate(${rowId})">
-    </div>
-    <div>
-      <label for="engine-start-time-${rowId}">Start time</label>
-      <input id="engine-start-time-${rowId}" data-field="start-time" type="time" oninput="calculateEngineRate(${rowId})">
-    </div>
-    <div>
-      <label for="engine-stop-date-${rowId}">Stop date</label>
-      <input id="engine-stop-date-${rowId}" data-field="stop-date" type="date" value="${esc(shiftDate)}" oninput="calculateEngineRate(${rowId})">
-    </div>
-    <div>
-      <label for="engine-stop-time-${rowId}">Stop time</label>
-      <input id="engine-stop-time-${rowId}" data-field="stop-time" type="time" oninput="calculateEngineRate(${rowId})">
-    </div>
-    <div>
-      <label for="engine-consumption-${rowId}">Consumption (L)</label>
-      <input id="engine-consumption-${rowId}" data-field="consumption" type="number" min="0" step="0.001" oninput="calculateEngineRate(${rowId})">
-    </div>
-    <div>
-      <label for="engine-rate-${rowId}">Calculated L/hr</label>
-      <input id="engine-rate-${rowId}" data-field="rate" type="number" readonly>
-    </div>
-    <div>
-      <label for="engine-remarks-${rowId}">Remarks</label>
-      <input id="engine-remarks-${rowId}" data-field="remarks">
-    </div>
-    <div class="engine-row-actions">
-      <button class="btn btn-ghost" type="button" onclick="removeEngineRow(${rowId})">Remove</button>
-      <span id="engine-calculation-${rowId}" class="note hidden"></span>
-    </div>`;
+    <button class="engine-row-remove" type="button" aria-label="Remove engine event row" title="Remove row" onclick="removeEngineRow(${rowId})">&times;</button>`;
   $("engineRows").appendChild(row);
   return row;
 }
@@ -987,9 +977,11 @@ function removeEngineRow(rowId) {
 function setEngineRowsShiftDate(date) {
   const previousDate = engineDefaultShiftDate;
   $("engineRows").querySelectorAll(".engine-entry").forEach((row) => {
-    ["start-date", "stop-date"].forEach((fieldName) => {
+    ["start", "stop"].forEach((fieldName) => {
       const field = row.querySelector(`[data-field="${fieldName}"]`);
-      if (!field.value || field.value === previousDate) field.value = date;
+      if (!field.value || field.value === `${previousDate}T00:00`) {
+        field.value = `${date}T00:00`;
+      }
     });
   });
   engineDefaultShiftDate = date;
@@ -999,22 +991,20 @@ function calculateEngineRate(rowId) {
   const row = $(`engine-row-${rowId}`);
   if (!row) return;
   const field = (name) => row.querySelector(`[data-field="${name}"]`);
-  const startDate = field("start-date").value;
-  const startTime = field("start-time").value;
-  const stopDate = field("stop-date").value;
-  const stopTime = field("stop-time").value;
+  const startValue = field("start").value;
+  const stopValue = field("stop").value;
   const consumption = n(field("consumption").value);
   const display = $(`engine-calculation-${rowId}`);
   const lphField = field("rate");
 
-  if (!startDate || !startTime || !stopDate || !stopTime || consumption <= 0) {
+  if (!startValue || !stopValue || consumption <= 0) {
     lphField.value = "";
     display.classList.add("hidden");
     return;
   }
 
-  const start = new Date(`${startDate}T${startTime}`);
-  const stop = new Date(`${stopDate}T${stopTime}`);
+  const start = new Date(startValue);
+  const stop = new Date(stopValue);
 
   if (
     Number.isNaN(start.getTime()) ||

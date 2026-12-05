@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
-    <link rel="stylesheet" href="/ui/css/style.css?v=master-scroll-2" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=engine-row-delete-4" />
   </head>
 
   <body>
@@ -262,21 +262,21 @@
           <!-- 3. ENGINE CONSUMPTION -->
 
           <div class="card">
-            <div class="section-head">
+            <div class="section-head engine-section-head">
               <span class="dot"></span>
-              3 — Engine Consumption
+              <span>3 — Engine Consumption</span>
+              <button class="btn btn-success btn-sm" onclick="addEngineRow()">
+                + Add Row
+              </button>
             </div>
 
             <div id="engineRows"></div>
             <div class="note mt8">
-              Start and stop dates default to the selected shift date. Enter
-              times to calculate the engine running rate.
+              Start and stop default to the selected shift date at 00:00. You
+              can change either date or time.
             </div>
 
             <div class="flex mt8">
-              <button class="btn btn-ghost" onclick="addEngineRow()">
-                Add Row
-              </button>
               <button id="saveEngineEventsButton" class="btn btn-primary" onclick="addEngine()">
                 Save Engine Events
               </button>
@@ -1753,6 +1753,6 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="/ui/js/app.js?v=shift-management-subtabs-1"></script>
+    <script src="/ui/js/app.js?v=engine-row-delete-2"></script>
   </body>
 </html>
