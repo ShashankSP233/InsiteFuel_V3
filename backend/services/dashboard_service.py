@@ -25,6 +25,7 @@ class DashboardService:
         db: Session,
         from_date: date,
         to_date: date,
+        project_id: int | None = None,
         vessel_id: int | None = None,
         shift_name: str | None = None,
     ) -> list[dict]:
@@ -59,6 +60,9 @@ class DashboardService:
             query = query.where(
                 Shift.vessel_id == vessel_id
             )
+
+        if project_id is not None:
+            query = query.where(Vessel.project_id == project_id)
 
         if shift_name is not None:
             normalized_shift = shift_name.strip().upper()
@@ -414,6 +418,7 @@ class DashboardService:
         db: Session,
         from_date: date,
         to_date: date,
+        project_id: int | None = None,
         vessel_id: int | None = None,
     ) -> list[dict]:
         if from_date > to_date:
@@ -427,6 +432,9 @@ class DashboardService:
 
         if vessel_id is not None:
             query = query.where(Vessel.id == vessel_id)
+
+        if project_id is not None:
+            query = query.where(Vessel.project_id == project_id)
 
         vessels = db.scalars(query).all()
 
@@ -638,6 +646,7 @@ class DashboardService:
         db: Session,
         from_date: date,
         to_date: date,
+        project_id: int | None = None,
         vessel_id: int | None = None,
         shift_name: str | None = None,
     ) -> dict:
@@ -648,6 +657,11 @@ class DashboardService:
             Shift.shift_date >= from_date,
             Shift.shift_date <= to_date,
         )
+
+        if project_id is not None:
+            shift_query = shift_query.join(Vessel, Vessel.id == Shift.vessel_id).where(
+                Vessel.project_id == project_id
+            )
 
         if vessel_id is not None:
             shift_query = shift_query.where(
