@@ -36,6 +36,7 @@ router = APIRouter(
 def get_fuel_dashboard(
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
+    project_id: int | None = Query(None),
     vessel_id: int | None = Query(None),
     shift_name: str | None = Query(None),
     page: int = Query(1, ge=1),
@@ -53,6 +54,7 @@ def get_fuel_dashboard(
         db=db,
         from_date=from_date,
         to_date=to_date,
+        project_id=project_id,
         vessel_id=vessel_id,
         shift_name=shift_name,
     )
@@ -256,6 +258,7 @@ def get_dashboard_summary(
 def get_vessel_balances(
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
+    project_id: int | None = Query(None),
     vessel_id: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -270,6 +273,7 @@ def get_vessel_balances(
         db=db,
         from_date=from_date,
         to_date=to_date,
+        project_id=project_id,
         vessel_id=vessel_id,
     )
 
@@ -307,6 +311,7 @@ def get_consumption_trend(
 def get_fuel_efficiency(
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
+    project_id: int | None = Query(None),
     vessel_id: int | None = Query(None),
     shift_name: str | None = Query(None),
     db: Session = Depends(get_db),
@@ -322,6 +327,7 @@ def get_fuel_efficiency(
         db=db,
         from_date=from_date,
         to_date=to_date,
+        project_id=project_id,
         vessel_id=vessel_id,
         shift_name=shift_name,
     )

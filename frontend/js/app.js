@@ -343,6 +343,11 @@ async function loadMaster() {
       .map((vessel) => `<option value="${vessel.id}">${esc(vessel.name)}</option>`)
       .join("");
   select("dashVessel", vessels, "name", true);
+  $("dashProject").innerHTML = '<option value="">All projects</option>' +
+    projects
+      .filter((project) => project.is_active !== false)
+      .map((project) => `<option value="${project.id}">${esc(project.name)}</option>`)
+      .join("");
   select("productionProject", projects);
 
   // Masters dropdowns
@@ -2030,6 +2035,7 @@ function dashQuery() {
   return params({
     from_date: $("dashFrom").value,
     to_date: $("dashTo").value,
+    project_id: $("dashProject").value,
     vessel_id: $("dashVessel").value,
     shift_name: $("dashShift").value,
     page_size: 200,
