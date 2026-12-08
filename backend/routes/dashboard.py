@@ -41,6 +41,7 @@ def get_fuel_dashboard(
     shift_name: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    offset: int | None = Query(None, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -66,7 +67,7 @@ def get_fuel_dashboard(
         else 0
     )
 
-    start_index = (page - 1) * page_size
+    start_index = offset if offset is not None else (page - 1) * page_size
     end_index = start_index + page_size
 
     paginated_rows = rows[start_index:end_index]
