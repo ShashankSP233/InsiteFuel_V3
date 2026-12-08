@@ -1759,10 +1759,10 @@
 
       </main>
 
-      <button class="latest-shift-fab" type="button" title="Find the latest open vessel shift" aria-label="Find the latest open vessel shift" onclick="openLatestOpenShiftPicker()"><span class="latest-shift-fab-icon" aria-hidden="true"></span><span class="latest-shift-fab-label" aria-hidden="true">SHIFT</span></button>
+      <button class="latest-shift-fab" type="button" title="Find the latest vessel shift" aria-label="Find the latest vessel shift" onclick="openLatestOpenShiftPicker()"><span class="latest-shift-fab-icon" aria-hidden="true"></span><span class="latest-shift-fab-label" aria-hidden="true">SHIFT</span></button>
       <div id="latestShiftModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="latestShiftTitle" onclick="if(event.target === this) closeLatestOpenShiftPicker()">
         <div class="modal latest-shift-modal">
-          <div class="modal-title" id="latestShiftTitle">Latest open shift by vessel</div>
+          <div class="modal-title" id="latestShiftTitle">Latest shift by vessel</div>
           <label for="latestShiftSearch">Filter vessels</label>
           <input id="latestShiftSearch" type="search" placeholder="Search vessel name or shift date" oninput="filterLatestOpenShiftPicker()" />
           <div id="latestShiftList" class="latest-shift-list" aria-live="polite"></div>

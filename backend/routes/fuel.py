@@ -63,24 +63,23 @@ def get_shift(
     return shift
 
 
-@router.get("/open-shifts")
-def list_latest_open_shifts(
+@router.get("/latest-shifts")
+def list_latest_vessel_shifts(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """List accessible vessels and each vessel's latest open shift, if any."""
+    """List accessible vessels and each vessel's latest shift, if any."""
     accessible_vessels = db.scalars(
         select(Vessel).order_by(Vessel.name.asc())
     ).all()
-    open_rows = db.execute(
+    shift_rows = db.execute(
         select(Shift, Vessel.name)
         .join(Vessel, Vessel.id == Shift.vessel_id)
-        .where(Shift.status == "OPEN")
         .order_by(Vessel.id.asc(), Shift.shift_date.desc(), Shift.id.desc())
     ).all()
 
     latest_by_vessel: dict[int, Shift] = {}
-    for shift, _ in open_rows:
+    for shift, _ in shift_rows:
         latest_by_vessel.setdefault(shift.vessel_id, shift)
 
     return [
@@ -90,6 +89,7 @@ def list_latest_open_shifts(
             "shift_id": (shift.id if shift else None),
             "shift_date": (shift.shift_date if shift else None),
             "shift_name": (shift.shift_name if shift else None),
+            "shift_status": (shift.status if shift else None),
         }
         for vessel in accessible_vessels
         for shift in [latest_by_vessel.get(vessel.id)]
