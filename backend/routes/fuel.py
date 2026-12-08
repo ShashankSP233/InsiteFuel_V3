@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from backend.dependencies import db_session, get_current_user, require_roles
 from backend.models.fuel import AdjustmentDirection, FuelTransaction
 from backend.models.vessel import Vessel
+from backend.models.transfer import FuelTransfer
 from backend.models.user import User, UserRole
 from backend.schemas.fuel import (
     FuelTransactionCreate,
@@ -661,6 +662,34 @@ def get_shift_report(
             shift_id=shift_id,
         )
 
+        transfer_ids = {
+            transaction.reference_id
+            for transaction in transactions
+            if transaction.transaction_type == "TRANSFER_OUT"
+            and transaction.reference_type in {"TRANSFER", "BALANCE_NEUTRAL_TRANSFER"}
+            and transaction.reference_id is not None
+        }
+        receiving_vessels = {}
+        if transfer_ids:
+            receiving_vessels = dict(db.execute(
+                select(FuelTransfer.id, Vessel.name)
+                .join(Vessel, Vessel.id == FuelTransfer.to_vessel_id)
+                .where(
+                    FuelTransfer.id.in_(transfer_ids),
+                    FuelTransfer.from_shift_id == shift_id,
+                )
+            ).all())
+        transaction_responses = [
+            FuelTransactionResponse.model_validate(transaction).model_copy(
+                update={
+                    "counterparty_vessel_name": receiving_vessels.get(transaction.reference_id)
+                    if transaction.transaction_type == "TRANSFER_OUT"
+                    else None
+                }
+            )
+            for transaction in transactions
+        ]
+
         return ShiftReportResponse(
             shift=shift,
             balance=ShiftBalanceResponse(
@@ -670,7 +699,7 @@ def get_shift_report(
                 shift_name=shift.shift_name,
                 **balance,
             ),
-            transactions=transactions,
+            transactions=transaction_responses,
         )
 
     except ValueError as exc:

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -51,6 +51,7 @@ class TransferResponse(BaseModel):
     status: TransferStatus
 
     transfer_date: datetime
+    shift_date: date | None = None
 
     initiated_by_user_id: int
     received_by_user_id: int | None

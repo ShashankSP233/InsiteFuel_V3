@@ -243,7 +243,10 @@ def list_transfers(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    statement = select(FuelTransfer)
+    statement = (
+        select(FuelTransfer, Shift.shift_date.label("shift_date"))
+        .join(Shift, Shift.id == FuelTransfer.from_shift_id)
+    )
 
     if transfer_status:
         statement = statement.where(
@@ -260,9 +263,13 @@ def list_transfers(
             FuelTransfer.to_vessel_id == to_vessel_id
         )
 
-    statement = statement.order_by(FuelTransfer.created_at.desc())
-
-    return db.scalars(statement).all()
+    rows = db.execute(statement.order_by(FuelTransfer.created_at.desc())).all()
+    result = []
+    for transfer, shift_date in rows:
+        item = TransferResponse.model_validate(transfer).model_dump()
+        item["shift_date"] = shift_date
+        result.append(item)
+    return result
 
 
 def _admin_transfer_rows(

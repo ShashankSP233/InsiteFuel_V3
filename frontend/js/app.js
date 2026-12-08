@@ -702,7 +702,9 @@ async function loadShiftReport() {
       } else if (t.transaction_type === "TRANSFER_IN") {
         details = "Transfer In";
       } else if (t.transaction_type === "TRANSFER_OUT") {
-        details = "Transfer Out";
+        details = t.counterparty_vessel_name
+          ? `Transfer Out · to ${esc(t.counterparty_vessel_name)}`
+          : "Transfer Out";
       } else if (t.transaction_type === "ISSUE_OUT") {
         details = "Issue to untracked vessel";
       } else if (t.transaction_type === "ADJUSTMENT") {
@@ -1294,11 +1296,12 @@ async function loadTransfers() {
   const rows = await api("/api/transfers");
   table(
     "transferList",
-    ["ID", "From", "To", "Initiated", "Received", "Loss", "Status", "Actions"],
+    ["ID", "From", "To", "Shift date", "Initiated", "Received", "Loss", "Status", "Actions"],
     rows.map((x) => [
       x.id,
       chartVesselName(x.from_vessel_id),
       chartVesselName(x.to_vessel_id),
+      formatDateOnly(x.shift_date),
       litres(x.initiated_quantity),
       litres(x.received_quantity),
       litres(x.loss_quantity),
