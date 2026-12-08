@@ -1,11 +1,12 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.models.engine import EngineEvent
 from backend.models.equipment import Equipment
+from backend.models.fuel import AdjustmentDirection, FuelTransaction, FuelTransactionType
 from backend.models.shift import Shift
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
@@ -21,6 +22,84 @@ ZERO = Decimal("0")
 class DashboardService:
 
     @staticmethod
+    def _get_shift_balances(db: Session, shifts: list[Shift]) -> dict[int, dict[str, Decimal]]:
+        """Calculate ledger balances with one transaction query for many shifts."""
+        fields = (
+            "received_fuel", "transfer_in", "engine_consumption", "transfer_out",
+            "issue_out", "adjustment_in", "adjustment_out", "balance_transfer_in", "balance_transfer_out",
+        )
+        balances: dict[int, dict[str, Decimal]] = {
+            shift.id: {**{field: ZERO for field in fields}, "opening_fuel": Decimal(str(shift.opening_fuel))}
+            for shift in shifts
+        }
+        if not balances:
+            return balances
+
+        shift_ids = list(balances)
+        for start in range(0, len(shift_ids), 500):
+            transactions = db.scalars(
+                select(FuelTransaction).where(
+                    FuelTransaction.shift_id.in_(shift_ids[start : start + 500])
+                )
+            ).all()
+            for transaction in transactions:
+                balance = balances[transaction.shift_id]
+                kind = transaction.transaction_type.value if hasattr(transaction.transaction_type, "value") else transaction.transaction_type
+                quantity = Decimal(str(transaction.quantity))
+                if kind == FuelTransactionType.RECEIPT.value:
+                    balance["received_fuel"] += quantity
+                elif kind == FuelTransactionType.TRANSFER_IN.value:
+                    balance["transfer_in"] += quantity
+                    if transaction.affects_balance:
+                        balance["balance_transfer_in"] += quantity
+                elif kind == FuelTransactionType.TRANSFER_OUT.value:
+                    balance["transfer_out"] += quantity
+                    if transaction.affects_balance:
+                        balance["balance_transfer_out"] += quantity
+                elif kind == FuelTransactionType.ENGINE_CONSUMPTION.value:
+                    balance["engine_consumption"] += quantity
+                elif kind == FuelTransactionType.ISSUE_OUT.value:
+                    balance["issue_out"] += quantity
+                elif kind == FuelTransactionType.ADJUSTMENT.value:
+                    direction = transaction.adjustment_direction.value if hasattr(transaction.adjustment_direction, "value") else transaction.adjustment_direction
+                    if direction == AdjustmentDirection.IN.value:
+                        balance["adjustment_in"] += quantity
+                    elif direction == AdjustmentDirection.OUT.value:
+                        balance["adjustment_out"] += quantity
+                    else:
+                        raise ValueError("ADJUSTMENT transaction has no valid direction.")
+                else:
+                    raise ValueError(f"Unknown fuel transaction type: {kind}")
+
+        for balance in balances.values():
+            balance["closing_fuel"] = (
+                balance["opening_fuel"] + balance["received_fuel"] + balance["balance_transfer_in"]
+                - balance["engine_consumption"] - balance["balance_transfer_out"] - balance["issue_out"]
+                + balance["adjustment_in"] - balance["adjustment_out"]
+            )
+        return balances
+
+    @staticmethod
+    def _get_engine_data_by_shift(db: Session, shift_ids: list[int]) -> dict[int, dict[str, Decimal]]:
+        keys = {"ME": ("me_consumption", "me_hours"), "AUX": ("aux_consumption", "aux_hours"), "DG": ("dg_consumption", "dg_hours")}
+        results = {shift_id: {key: ZERO for pair in keys.values() for key in pair} for shift_id in shift_ids}
+        if not shift_ids:
+            return results
+        for start in range(0, len(shift_ids), 500):
+            rows = db.execute(
+                select(EngineEvent, Equipment.equipment_type)
+                .join(Equipment, Equipment.id == EngineEvent.equipment_id)
+                .where(EngineEvent.shift_id.in_(shift_ids[start : start + 500]))
+            ).all()
+            for event, equipment_type in rows:
+                fields = keys.get(str(equipment_type or "").upper())
+                if fields is None:
+                    continue
+                results[event.shift_id][fields[0]] += Decimal(str(event.consumption or 0))
+                results[event.shift_id][fields[1]] += Decimal(str(event.hours_run or 0))
+        return results
+
+    @staticmethod
     def get_fuel_dashboard(
         db: Session,
         from_date: date,
@@ -32,8 +111,8 @@ class DashboardService:
         """
         Return one dashboard row per vessel shift.
 
-        All fuel figures are derived from the existing V3 fuel ledger
-        and FuelService balance calculation.
+        Fuel ledger and engine event rows are fetched in batches to avoid
+        per-shift database lookups on large projects.
         """
 
         if from_date > to_date:
@@ -80,6 +159,15 @@ class DashboardService:
             )
 
         shifts = db.scalars(query).all()
+        shift_ids = [shift.id for shift in shifts]
+        balances = DashboardService._get_shift_balances(db, shifts)
+        engine_by_shift = DashboardService._get_engine_data_by_shift(db, shift_ids)
+        vessels_by_id = {
+            vessel.id: vessel
+            for vessel in db.scalars(
+                select(Vessel).where(Vessel.id.in_({shift.vessel_id for shift in shifts}))
+            ).all()
+        } if shifts else {}
 
         average_daily_by_vessel = (
             DashboardService._get_average_daily_consumption_by_vessel(
@@ -92,26 +180,13 @@ class DashboardService:
         results: list[dict] = []
 
         for shift in shifts:
-            vessel = db.get(
-                Vessel,
-                shift.vessel_id,
-            )
+            vessel = vessels_by_id.get(shift.vessel_id)
 
             if vessel is None:
                 continue
 
-            balance = FuelService.calculate_shift_balance(
-                db,
-                shift.id,
-                lock = False
-            )
-
-            engine_data = (
-                DashboardService._get_engine_data(
-                    db,
-                    shift.id,
-                )
-            )
+            balance = balances[shift.id]
+            engine_data = engine_by_shift[shift.id]
 
             closing_fuel = Decimal(
                 str(balance["closing_fuel"])
@@ -324,21 +399,20 @@ class DashboardService:
 
         to_date = to_date or now_ist().date()
         from_date = to_date - timedelta(days=9)
-        shifts = db.scalars(
-            select(Shift).where(
-                Shift.vessel_id.in_(vessel_ids),
-                Shift.shift_date >= from_date,
-                Shift.shift_date <= to_date,
-            )
-        ).all()
+        shifts: list[Shift] = []
+        for start in range(0, len(vessel_ids), 500):
+            shifts.extend(db.scalars(
+                select(Shift).where(
+                    Shift.vessel_id.in_(vessel_ids[start : start + 500]),
+                    Shift.shift_date >= from_date,
+                    Shift.shift_date <= to_date,
+                )
+            ).all())
 
         consumption_by_day: dict[tuple[int, date], Decimal] = {}
+        balances = DashboardService._get_shift_balances(db, shifts)
         for shift in shifts:
-            balance = FuelService.calculate_shift_balance(
-                db,
-                shift.id,
-                lock = False
-            )
+            balance = balances[shift.id]
             day_key = (shift.vessel_id, shift.shift_date)
             consumption_by_day[day_key] = (
                 consumption_by_day.get(day_key, ZERO)
@@ -376,41 +450,41 @@ class DashboardService:
         closing balance.
         """
 
-        query = (
-            select(Shift)
+        ranked = (
+            select(
+                Shift.vessel_id.label("vessel_id"),
+                Shift.calculated_closing_fuel.label("closing_fuel"),
+                func.row_number().over(
+                    partition_by=Shift.vessel_id,
+                    order_by=(Shift.shift_date.desc(), Shift.id.desc()),
+                ).label("row_num"),
+            )
             .join(Vessel, Vessel.id == Shift.vessel_id)
             .where(
                 Vessel.is_active.is_(True),
                 Shift.calculated_closing_fuel.is_not(None),
             )
-            .order_by(
-                Shift.vessel_id.asc(),
-                Shift.shift_date.desc(),
-                Shift.id.desc(),
-            )
         )
-
-        if vessel_ids is not None:
-            query = query.where(
-                Shift.vessel_id.in_(vessel_ids)
-            )
         if to_date is not None:
-            query = query.where(Shift.shift_date <= to_date)
-
-        shifts = db.scalars(query).all()
+            ranked = ranked.where(Shift.shift_date <= to_date)
+        if vessel_ids is None:
+            vessel_id_batches = [None]
+        else:
+            if not vessel_ids:
+                return {}
+            vessel_id_batches = [vessel_ids[start : start + 500] for start in range(0, len(vessel_ids), 500)]
 
         latest: dict[int, Decimal] = {}
-
-        for shift in shifts:
-            if shift.vessel_id in latest:
-                continue
-
-            latest[shift.vessel_id] = Decimal(
-                str(
-                    shift.calculated_closing_fuel
-                )
-            )
-
+        for vessel_batch in vessel_id_batches:
+            batch_query = ranked
+            if vessel_batch is not None:
+                batch_query = batch_query.where(Shift.vessel_id.in_(vessel_batch))
+            ranked_shifts = batch_query.subquery()
+            latest_rows = db.execute(
+                select(ranked_shifts.c.vessel_id, ranked_shifts.c.closing_fuel)
+                .where(ranked_shifts.c.row_num == 1)
+            ).all()
+            latest.update({vessel_id: Decimal(str(closing)) for vessel_id, closing in latest_rows})
         return latest
 
     @staticmethod
@@ -438,46 +512,48 @@ class DashboardService:
 
         vessels = db.scalars(query).all()
 
+        vessel_ids = [vessel.id for vessel in vessels]
+        if not vessel_ids:
+            return []
+
         threshold_average_by_vessel = (
             DashboardService._get_average_daily_consumption_by_vessel(
                 db=db,
-                vessel_ids=[vessel.id for vessel in vessels],
+                vessel_ids=vessel_ids,
                 to_date=to_date,
             )
         )
 
         latest_closing = DashboardService.get_latest_closing_by_vessel(
             db=db,
-            vessel_ids=[v.id for v in vessels],
+            vessel_ids=vessel_ids,
             to_date=to_date,
         )
 
         latest_opening: dict[int, Decimal] = {}
-        latest_shifts = db.scalars(
-            select(Shift)
-            .where(
-                Shift.vessel_id.in_([v.id for v in vessels]),
+        latest_shifts: list[Shift] = []
+        for start in range(0, len(vessel_ids), 500):
+            latest_ranked = select(
+                Shift.id.label("shift_id"),
+                func.row_number().over(
+                    partition_by=Shift.vessel_id,
+                    order_by=(Shift.shift_date.desc(), Shift.id.desc()),
+                ).label("row_num"),
+            ).where(
+                Shift.vessel_id.in_(vessel_ids[start : start + 500]),
                 Shift.shift_date <= to_date,
                 Shift.calculated_closing_fuel.is_not(None),
-            )
-            .order_by(
-                Shift.vessel_id.asc(),
-                Shift.shift_date.desc(),
-                Shift.id.desc(),
-            )
-        ).all()
+            ).subquery()
+            latest_shifts.extend(db.scalars(
+                select(Shift).join(latest_ranked, latest_ranked.c.shift_id == Shift.id)
+                .where(latest_ranked.c.row_num == 1)
+            ).all())
 
+        latest_balances = DashboardService._get_shift_balances(db, latest_shifts)
         for shift in latest_shifts:
             if shift.vessel_id in latest_opening:
                 continue
-
-            balance = FuelService.calculate_shift_balance(
-                db,
-                shift.id,
-            )
-            latest_opening[shift.vessel_id] = Decimal(
-                str(balance["opening_fuel"])
-            )
+            latest_opening[shift.vessel_id] = latest_balances[shift.id]["opening_fuel"]
 
         shifts_query = (
             select(Shift)
@@ -491,16 +567,18 @@ class DashboardService:
             shifts_query = shifts_query.where(
                 Shift.vessel_id == vessel_id
             )
+        else:
+            shifts_query = shifts_query.where(
+                Shift.vessel_id.in_(vessel_ids)
+            )
 
         shifts = db.scalars(shifts_query).all()
+        shift_balances = DashboardService._get_shift_balances(db, shifts)
 
         consumption_by_vessel: dict[int, Decimal] = {}
 
         for shift in shifts:
-            balance = FuelService.calculate_shift_balance(
-                db,
-                shift.id,
-            )
+            balance = shift_balances[shift.id]
 
             consumption = Decimal(
                 str(balance["engine_consumption"] or 0)
@@ -676,18 +754,11 @@ class DashboardService:
 
         shifts = db.scalars(shift_query).all()
         shift_ids = [shift.id for shift in shifts]
-
-        total_consumption = ZERO
-
-        for shift in shifts:
-            balance = FuelService.calculate_shift_balance(
-                db,
-                shift.id,
-            )
-
-            total_consumption += Decimal(
-                str(balance["engine_consumption"] or 0)
-            )
+        shift_balances = DashboardService._get_shift_balances(db, shifts)
+        total_consumption = sum(
+            (balance["engine_consumption"] for balance in shift_balances.values()),
+            ZERO,
+        )
 
         production_query = select(ProductionRecord).where(
             ProductionRecord.production_date >= from_date,

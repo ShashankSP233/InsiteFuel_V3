@@ -620,6 +620,70 @@ tr.row-submit td {
   border-bottom: 1px solid var(--border);
 }
 
+.latest-shift-fab {
+  position: fixed;
+  z-index: 120;
+  top: 116px;
+  left: 20px;
+  width: 76px;
+  height: 76px;
+  border: 4px solid #4c00b8;
+  border-radius: 50%;
+  background: #1459e8;
+  color: #fff;
+  font-size: 30px;
+  cursor: pointer;
+  box-shadow: 0 3px 12px rgba(15, 25, 35, 0.2);
+  transition: transform 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+.latest-shift-fab:hover,
+.latest-shift-fab:focus-visible {
+  transform: translateY(-5px) scale(1.06);
+  background: #2368f2;
+  box-shadow: 0 9px 22px rgba(16, 84, 160, 0.35);
+}
+.latest-shift-fab:active {
+  transform: translateY(-1px) scale(0.98);
+}
+.latest-shift-modal {
+  width: min(620px, 95vw);
+}
+.latest-shift-modal input[type="search"] {
+  width: 100%;
+  margin: 5px 0 12px;
+}
+.latest-shift-list {
+  max-height: min(58vh, 520px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.latest-shift-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.latest-shift-row:last-child {
+  border-bottom: 0;
+}
+.latest-shift-row:hover {
+  background: #f5f8fc;
+}
+.latest-shift-info strong,
+.latest-shift-info span {
+  display: block;
+}
+.latest-shift-info span {
+  color: var(--ink3);
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .latest-shift-fab { transition: none; }
+}
+
 /* ── Helpers ── */
 .hidden {
   display: none !important;
@@ -651,6 +715,14 @@ hr {
 
 /* ── Responsive ── */
 @media (max-width: 680px) {
+  .latest-shift-fab {
+    top: auto;
+    bottom: 18px;
+    left: auto;
+    right: 16px;
+    width: 60px;
+    height: 60px;
+  }
   .wrap {
     padding: 8px;
   }

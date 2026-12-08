@@ -862,6 +862,7 @@
               id="dashboardTable"
               class="table-wrap"
             ></div>
+            <div id="dashboardLoadMore" class="flex mt8"></div>
           </div>
 
         </section>
@@ -1757,9 +1758,20 @@
         </section>
 
       </main>
+
+      <button class="latest-shift-fab" type="button" title="Find the latest open vessel shift" aria-label="Find the latest open vessel shift" onclick="openLatestOpenShiftPicker()">⇩</button>
+      <div id="latestShiftModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="latestShiftTitle" onclick="if(event.target === this) closeLatestOpenShiftPicker()">
+        <div class="modal latest-shift-modal">
+          <div class="modal-title" id="latestShiftTitle">Latest open shift by vessel</div>
+          <label for="latestShiftSearch">Filter vessels</label>
+          <input id="latestShiftSearch" type="search" placeholder="Search vessel name or shift date" oninput="filterLatestOpenShiftPicker()" />
+          <div id="latestShiftList" class="latest-shift-list" aria-live="polite"></div>
+          <div class="flex mt8"><button class="btn btn-ghost" type="button" onclick="closeLatestOpenShiftPicker()">Close</button></div>
+        </div>
+      </div>
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="/ui/js/app.js?v=engine-row-delete-2"></script>
+    <script src="/ui/js/app.js?v=latest-open-shift-picker-1"></script>
   </body>
 </html>

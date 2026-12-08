@@ -242,7 +242,6 @@ async function init() {
     .slice(0, 10);
 
   await refreshShiftEquipment();
-  await loadDashboard();
   await refreshTransferShifts();
 }
 
@@ -537,6 +536,67 @@ async function openShift() {
     message(e.message, "error");
   }
 }
+
+let latestOpenShiftRows = [];
+
+async function openLatestOpenShiftPicker() {
+  const modal = $("latestShiftModal");
+  modal.classList.remove("hidden");
+  $("latestShiftList").innerHTML = '<div class="latest-shift-row muted">Loading vessels…</div>';
+  $("latestShiftSearch").value = "";
+  try {
+    latestOpenShiftRows = await api("/api/fuel/open-shifts");
+    renderLatestOpenShiftRows(latestOpenShiftRows);
+    $("latestShiftSearch").focus();
+  } catch (error) {
+    $("latestShiftList").innerHTML = `<div class="latest-shift-row note note-err">${esc(error.message)}</div>`;
+  }
+}
+
+function closeLatestOpenShiftPicker() {
+  $("latestShiftModal").classList.add("hidden");
+}
+
+function filterLatestOpenShiftPicker() {
+  const search = $("latestShiftSearch").value.trim().toLowerCase();
+  renderLatestOpenShiftRows(latestOpenShiftRows.filter((row) =>
+    `${row.vessel_name} ${row.shift_date || ""} ${row.shift_name || ""}`.toLowerCase().includes(search),
+  ));
+}
+
+function renderLatestOpenShiftRows(rows) {
+  const list = $("latestShiftList");
+  if (!rows.length) {
+    list.innerHTML = '<div class="latest-shift-row muted">No matching vessels.</div>';
+    return;
+  }
+  list.innerHTML = rows.map((row) => {
+    const shiftInfo = row.shift_id
+      ? `${esc(row.shift_date)} · ${esc(String(row.shift_name || "").toLowerCase())} · Open shift #${row.shift_id}`
+      : "No open shift";
+    const action = row.shift_id
+      ? `<button class="btn btn-primary" type="button" onclick="loadLatestOpenShift(${Number(row.vessel_id)})">Open</button>`
+      : '<span class="muted">—</span>';
+    return `<div class="latest-shift-row"><div class="latest-shift-info"><strong>${esc(row.vessel_name)}</strong><span>${shiftInfo}</span></div>${action}</div>`;
+  }).join("");
+}
+
+async function loadLatestOpenShift(vesselId) {
+  const row = latestOpenShiftRows.find((item) => Number(item.vessel_id) === Number(vesselId));
+  if (!row?.shift_id) return;
+  $("shiftVessel").value = String(vesselId);
+  $("shiftDate").value = row.shift_date;
+  $("shiftName").value = row.shift_name;
+  closeLatestOpenShiftPicker();
+  await openShift();
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("latestShiftModal").classList.contains("hidden")) {
+    closeLatestOpenShiftPicker();
+  }
+});
+
 async function establishInitialOpening() {
   try {
     if (!$("shiftVessel").value) {
@@ -2038,17 +2098,67 @@ function dashQuery() {
     project_id: $("dashProject").value,
     vessel_id: $("dashVessel").value,
     shift_name: $("dashShift").value,
-    page_size: 200,
+    page_size: 30,
   });
 }
+let dashboardNextOffset = 30;
+let dashboardCanLoadMore = false;
+
+async function loadMoreDashboardShifts() {
+  if (!dashboardCanLoadMore) return;
+  try {
+    const query = new URLSearchParams(dashQuery());
+    query.set("page_size", "50");
+    query.set("offset", String(dashboardNextOffset));
+    const next = await api(`/api/dashboard/fuel?${query.toString()}`);
+    appendDashboardRows(next.rows || []);
+    dashboardNextOffset += (next.rows || []).length;
+    dashboardCanLoadMore = dashboardNextOffset < Number(next.total_records || 0);
+    renderDashboardLoadMore();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+function appendDashboardRows(rows) {
+  const body = $("dashboardTable").querySelector("tbody");
+  if (!body || !rows.length) return;
+  const cells = rows.map((x) => [
+    x.shift_date,
+    esc(x.vessel_name),
+    esc(x.shift_name),
+    litres(x.opening_fuel),
+    litres(x.received_fuel),
+    litres(x.transfer_in),
+    litres(x.total_engine_consumption),
+    litres(x.transfer_out),
+    litres(x.issue_out),
+    litres(x.closing_fuel),
+    x.advancement_m == null ? "—" : f(x.advancement_m),
+    x.dredging_hours == null ? "—" : f(x.dredging_hours),
+    esc(x.flags.join(", ")),
+  ]);
+  body.insertAdjacentHTML("beforeend", cells.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join(""));
+}
+
+function renderDashboardLoadMore() {
+  const container = $("dashboardLoadMore");
+  if (!container) return;
+  container.innerHTML = dashboardCanLoadMore
+    ? '<button class="btn btn-ghost" onclick="loadMoreDashboardShifts()">Load more</button>'
+    : "";
+}
+
 async function loadDashboard() {
   try {
+    dashboardNextOffset = 30;
     const q = dashQuery(),
       [d, b, e] = await Promise.all([
-        api(`/api/dashboard/fuel?${q}`),
+        api(`/api/dashboard/fuel?${q}&page=1`),
         api(`/api/dashboard/vessel-balances?${q}`),
         api(`/api/dashboard/efficiency?${q}`),
       ]);
+    dashboardCanLoadMore = Number(d.total_pages || 0) > 1;
     $("kpis").innerHTML = [
       ["Current fuel", d.total_fuel, true],
       ["Received", d.total_received, true],
@@ -2098,6 +2208,7 @@ async function loadDashboard() {
         esc(x.flags.join(", ")),
       ]),
     );
+    renderDashboardLoadMore();
     table(
       "balancesTable",
       ["Vessel", "Latest opening", "Latest closing", "Threshold", "Days left", "Flags"],

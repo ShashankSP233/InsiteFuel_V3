@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.dependencies import db_session, get_current_user, require_roles
 from backend.models.fuel import AdjustmentDirection, FuelTransaction
+from backend.models.vessel import Vessel
 from backend.models.user import User, UserRole
 from backend.schemas.fuel import (
     FuelTransactionCreate,
@@ -59,6 +60,39 @@ def get_shift(
         )
 
     return shift
+
+
+@router.get("/open-shifts")
+def list_latest_open_shifts(
+    db: Session = Depends(db_session),
+    current_user: User = Depends(get_current_user),
+):
+    """List accessible vessels and each vessel's latest open shift, if any."""
+    accessible_vessels = db.scalars(
+        select(Vessel).order_by(Vessel.name.asc())
+    ).all()
+    open_rows = db.execute(
+        select(Shift, Vessel.name)
+        .join(Vessel, Vessel.id == Shift.vessel_id)
+        .where(Shift.status == "OPEN")
+        .order_by(Vessel.id.asc(), Shift.shift_date.desc(), Shift.id.desc())
+    ).all()
+
+    latest_by_vessel: dict[int, Shift] = {}
+    for shift, _ in open_rows:
+        latest_by_vessel.setdefault(shift.vessel_id, shift)
+
+    return [
+        {
+            "vessel_id": vessel.id,
+            "vessel_name": vessel.name,
+            "shift_id": (shift.id if shift else None),
+            "shift_date": (shift.shift_date if shift else None),
+            "shift_name": (shift.shift_name if shift else None),
+        }
+        for vessel in accessible_vessels
+        for shift in [latest_by_vessel.get(vessel.id)]
+    ]
 
 
 @router.get(
