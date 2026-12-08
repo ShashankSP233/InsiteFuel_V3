@@ -52,6 +52,7 @@ class FuelTransactionResponse(BaseModel):
     created_at: datetime
     source_vessel_id: int | None
     fuel_source: str | None
+    counterparty_vessel_name: str | None = None
 
 
 class ShiftProductionDataUpdate(BaseModel):
