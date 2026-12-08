@@ -545,7 +545,7 @@ async function openLatestOpenShiftPicker() {
   $("latestShiftList").innerHTML = '<div class="latest-shift-row muted">Loading vessels…</div>';
   $("latestShiftSearch").value = "";
   try {
-    latestOpenShiftRows = await api("/api/fuel/open-shifts");
+    latestOpenShiftRows = await api("/api/fuel/latest-shifts");
     renderLatestOpenShiftRows(latestOpenShiftRows);
     $("latestShiftSearch").focus();
   } catch (error) {
@@ -572,10 +572,10 @@ function renderLatestOpenShiftRows(rows) {
   }
   list.innerHTML = rows.map((row) => {
     const shiftInfo = row.shift_id
-      ? `${esc(row.shift_date)} · ${esc(String(row.shift_name || "").toLowerCase())} · Open shift #${row.shift_id}`
-      : "No open shift";
+      ? `${esc(row.shift_date)} · ${esc(String(row.shift_name || "").toLowerCase())} · ${esc(String(row.shift_status || "").toLowerCase())} shift #${row.shift_id}`
+      : "No shifts found";
     const action = row.shift_id
-      ? `<button class="btn btn-primary" type="button" onclick="loadLatestOpenShift(${Number(row.vessel_id)})">Open</button>`
+      ? `<button class="btn btn-primary" type="button" onclick="loadLatestOpenShift(${Number(row.vessel_id)})">${row.shift_status === "OPEN" ? "Open" : "Load"}</button>`
       : '<span class="muted">—</span>';
     return `<div class="latest-shift-row"><div class="latest-shift-info"><strong>${esc(row.vessel_name)}</strong><span>${shiftInfo}</span></div>${action}</div>`;
   }).join("");
