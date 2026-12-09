@@ -553,6 +553,7 @@ class FuelService:
         source_vessel_id: int | None = None,
         fuel_source: str | None = None,
         allow_downstream_reconciliation: bool = False,
+        allow_closed_shift: bool = False,
     ) -> FuelTransaction:
         """
         Add a fuel ledger transaction to a vessel shift.
@@ -613,7 +614,7 @@ class FuelService:
             created_by_user_id=created_by_user_id,
         )
 
-        if shift.status != "OPEN":
+        if shift.status != "OPEN" and not allow_closed_shift:
             raise ValueError(
                 "Fuel transactions cannot be added to a closed shift."
             )
@@ -841,6 +842,8 @@ class FuelService:
         transfer_id: int,
         created_by_user_id: int,
         remarks: str | None = None,
+        allow_downstream_reconciliation: bool = False,
+        allow_closed_shift: bool = False,
     ) -> FuelTransaction:
         return FuelService.add_transaction(
             db=db,
@@ -853,6 +856,8 @@ class FuelService:
             reference_type="TRANSFER",
             reference_id=transfer_id,
             remarks=remarks,
+            allow_downstream_reconciliation=allow_downstream_reconciliation,
+            allow_closed_shift=allow_closed_shift,
         )
 
     @staticmethod
@@ -865,6 +870,8 @@ class FuelService:
         transfer_id: int,
         created_by_user_id: int,
         remarks: str | None = None,
+        allow_downstream_reconciliation: bool = False,
+        allow_closed_shift: bool = False,
     ) -> FuelTransaction:
         return FuelService.add_transaction(
             db=db,
@@ -877,6 +884,8 @@ class FuelService:
             reference_type="TRANSFER",
             reference_id=transfer_id,
             remarks=remarks,
+            allow_downstream_reconciliation=allow_downstream_reconciliation,
+            allow_closed_shift=allow_closed_shift,
         )
 
     @staticmethod
