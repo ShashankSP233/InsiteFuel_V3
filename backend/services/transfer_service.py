@@ -480,16 +480,11 @@ class TransferService:
                 "Destination shift does not belong to the destination vessel."
             )
 
-        # Both shifts must still be open.
-        if from_shift.status != "OPEN":
-            raise ValueError(
-                "Source shift is closed."
-            )
-
-        if to_shift.status != "OPEN":
-            raise ValueError(
-                "Destination shift is closed."
-            )
+        # Transfers can be reviewed after either shift has closed. In that
+        # case the ledger entry is added to the original shift and later
+        # shifts are reconciled below.
+        source_has_later = FuelService.has_later_shift(db, from_shift)
+        destination_has_later = FuelService.has_later_shift(db, to_shift)
 
         initiated_quantity = Decimal(
             str(transfer.initiated_quantity)
@@ -532,6 +527,8 @@ class TransferService:
             transfer_id=transfer.id,
             created_by_user_id=approved_by_user_id,
             remarks=f"Transfer #{transfer.id} out",
+            allow_downstream_reconciliation=source_has_later,
+            allow_closed_shift=True,
         )
 
         # Destination vessel receives the quantity that was actually received.
@@ -546,6 +543,25 @@ class TransferService:
                 transfer_id=transfer.id,
                 created_by_user_id=approved_by_user_id,
                 remarks=f"Transfer #{transfer.id} in",
+                allow_downstream_reconciliation=destination_has_later,
+                allow_closed_shift=True,
+            )
+
+        source_reconciled = []
+        if source_has_later:
+            source_reconciled = FuelService.reconcile_downstream_shifts(
+                db,
+                shift_id=from_shift.id,
+                reconciled_by_user_id=approved_by_user_id,
+                reason=f"Approve transfer #{transfer.id}",
+            )
+        destination_reconciled = []
+        if received_quantity > 0 and destination_has_later:
+            destination_reconciled = FuelService.reconcile_downstream_shifts(
+                db,
+                shift_id=to_shift.id,
+                reconciled_by_user_id=approved_by_user_id,
+                reason=f"Approve transfer #{transfer.id}",
             )
 
         transfer.status = TransferStatus.APPROVED
@@ -590,7 +606,9 @@ class TransferService:
                 f"Transfer #{transfer.id} approved. "
                 f"Source decreased by {initiated_quantity}; "
                 f"destination increased by {received_quantity}; "
-                f"loss recorded as {loss_quantity}."
+                f"loss recorded as {loss_quantity}. "
+                f"Reconciled {len(source_reconciled)} source and "
+                f"{len(destination_reconciled)} destination downstream shift(s)."
             ),
         )
 

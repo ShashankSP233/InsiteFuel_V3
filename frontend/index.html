@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
-    <link rel="stylesheet" href="/ui/css/style.css?v=shift-picker-brand-1" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=global-toast-2" />
   </head>
 
   <body>
@@ -317,13 +317,14 @@
                   id="transferNoteFile"
                   type="file"
                   accept="image/*,.pdf"
+                  onchange="uploadShiftAttachment('transfer_note')"
                 >
 
                 <button
                   class="btn btn-ghost btn-sm mt8"
-                  onclick="uploadShiftAttachment('transfer_note')"
+                  onclick="chooseTransferNoteFile()"
                 >
-                  Upload Transfer Note
+                  Choose Transfer &amp; Upload Note
                 </button>
               </div>
 
@@ -1769,9 +1770,21 @@
           <div class="flex mt8"><button class="btn btn-ghost" type="button" onclick="closeLatestOpenShiftPicker()">Close</button></div>
         </div>
       </div>
+      <div id="transferNoteModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="transferNoteModalTitle" onclick="if(event.target === this) closeTransferNotePicker()">
+        <div class="modal transfer-note-modal">
+          <div class="modal-title" id="transferNoteModalTitle">Choose transfer for this note</div>
+          <p class="muted">Select the completed transfer this file belongs to. The file will be uploaded after you confirm.</p>
+          <div id="transferNoteFileLabel" class="transfer-note-file mt8"></div>
+          <div id="transferNoteChoices" class="transfer-note-choices mt8" aria-live="polite"></div>
+          <div class="flex mt12">
+            <button id="transferNoteUploadButton" class="btn btn-primary" type="button" onclick="uploadSelectedTransferNote()">Upload note</button>
+            <button class="btn btn-ghost" type="button" onclick="closeTransferNotePicker()">Cancel</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="/ui/js/app.js?v=latest-open-shift-picker-1"></script>
+    <script src="/ui/js/app.js?v=transfer-note-picker-global-toast-2"></script>
   </body>
 </html>
