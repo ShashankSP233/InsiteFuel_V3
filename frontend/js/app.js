@@ -25,7 +25,8 @@ let me,
   adminProductionRecords = [],
   adminEditingProductionId = null,
   transferShifts = null,
-  transferShiftRequest = 0;
+  transferShiftRequest = 0,
+  globalMessageTimer = null;
 
 const token = () => sessionStorage.getItem("insitefuel.session");
 const esc = (s) =>
@@ -37,8 +38,23 @@ const esc = (s) =>
       ],
   );
 function message(text, type = "info") {
+  clearTimeout(globalMessageTimer);
+  const kind =
+    type === "error" ? "err" : type === "success" ? "ok" : type === "warn" ? "warn" : "";
+  const role = type === "error" ? "alert" : "status";
   $("globalMsg").innerHTML =
-    `<div class="note note-${type === "error" ? "err" : type === "success" ? "ok" : type === "warn" ? "warn" : ""}">${esc(text)}</div>`;
+    `<div class="note note-${kind} global-toast" role="${role}" aria-live="${type === "error" ? "assertive" : "polite"}">
+      <span class="global-toast-text">${esc(text)}</span>
+      <button class="global-toast-close" type="button" aria-label="Dismiss notification" title="Dismiss" onclick="dismissMessage()">&times;</button>
+      <span class="global-toast-progress" aria-hidden="true"><span></span></span>
+    </div>`;
+  globalMessageTimer = setTimeout(dismissMessage, 3000);
+}
+
+function dismissMessage() {
+  clearTimeout(globalMessageTimer);
+  globalMessageTimer = null;
+  $("globalMsg").replaceChildren();
 }
 
 async function api(path, options = {}) {
@@ -595,6 +611,9 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("latestShiftModal").classList.contains("hidden")) {
     closeLatestOpenShiftPicker();
   }
+  if (event.key === "Escape" && !$("transferNoteModal").classList.contains("hidden")) {
+    closeTransferNotePicker();
+  }
 });
 
 async function establishInitialOpening() {
@@ -655,6 +674,7 @@ async function loadShiftReport() {
     const transactions = r.transactions || [];
     const engineEvents = await api(`/api/engine/events?shift_id=${activeShift.id}`);
     const engineEventById = new Map(engineEvents.map((event) => [Number(event.id), event]));
+    const equipmentNameById = new Map(equipment.map((item) => [Number(item.id), item.name]));
 
     table(
       "shiftReport",
@@ -696,7 +716,11 @@ async function loadShiftReport() {
         t.transaction_type === "ENGINE_CONSUMPTION" &&
         t.reference_type === "ENGINE_EVENT"
       ) {
-        details = `Engine Event #${t.reference_id}`;
+        const engineEvent = engineEventById.get(Number(t.reference_id));
+        const engineName = equipmentNameById.get(Number(engineEvent?.equipment_id)) || engineEvent?.engine_type;
+        details = engineName
+          ? `${esc(engineName)} · Engine Event #${t.reference_id}`
+          : `Engine Event #${t.reference_id}`;
       } else if (t.transaction_type === "RECEIPT") {
         details = t.fuel_source || "Fuel Receipt";
       } else if (t.transaction_type === "TRANSFER_IN") {
@@ -1687,103 +1711,7 @@ async function uploadShiftAttachment(type) {
     // TRANSFER NOTE
     // =========================================================
     if (type === "transfer_note") {
-      // First upload the physical file.
-      const data = new FormData();
-      data.append("file", file);
-
-      const attachment = await api(
-        "/api/attachments/upload",
-        {
-          method: "POST",
-          body: data,
-        },
-      );
-
-      // Find transfers associated with this shift.
-      const transfers = await api("/api/transfers");
-
-      const completedTransfers = transfers.filter(
-        (transfer) =>
-          transfer.status === "BALANCES_UPDATED" &&
-          (
-            transfer.from_shift_id === activeShift.id ||
-            transfer.to_shift_id === activeShift.id
-          ),
-      );
-
-      if (!completedTransfers.length) {
-        throw Error(
-          "No completed transfer is associated with this shift.",
-        );
-      }
-
-      // If there is more than one completed transfer,
-      // ask the user which transfer this note belongs to.
-      let transfer;
-
-      if (completedTransfers.length === 1) {
-        transfer = completedTransfers[0];
-      } else {
-        const options = completedTransfers
-          .map(
-            (t, index) =>
-              `${index + 1}. Transfer #${t.id} — ` +
-              `${litres(t.initiated_quantity)} L`,
-          )
-          .join("\n");
-
-        const answer = prompt(
-          `Select the transfer this note belongs to:\n\n${options}\n\nEnter the number:`,
-        );
-
-        if (answer === null) {
-          throw Error("Transfer note upload cancelled.");
-        }
-
-        const selectedIndex = Number(answer) - 1;
-
-        if (
-          !Number.isInteger(selectedIndex) ||
-          selectedIndex < 0 ||
-          selectedIndex >= completedTransfers.length
-        ) {
-          throw Error("Invalid transfer selection.");
-        }
-
-        transfer = completedTransfers[selectedIndex];
-      }
-
-      // Check existing notes on this transfer.
-      const existingNotes = await api(
-        `/api/transfers/${transfer.id}/attachments`,
-      );
-
-      if (existingNotes.length >= 5) {
-        throw Error(
-          `Transfer #${transfer.id} already has the maximum of 5 transfer notes.`,
-        );
-      }
-
-      // Link the uploaded Attachment to the FuelTransfer.
-      await api(
-        `/api/transfers/${transfer.id}/attachments`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            attachment_id: attachment.id,
-          }),
-        },
-      );
-
-      $(inputId).value = "";
-
-      message(
-        `Transfer note linked to Transfer #${transfer.id}.`,
-        "success",
-      );
-
-      await loadShiftAttachments();
-
+      await openTransferNotePicker(file);
       return;
     }
 
@@ -1792,6 +1720,109 @@ async function uploadShiftAttachment(type) {
   } catch (e) {
     message(e.message, "error");
   }
+}
+
+let pendingTransferNoteFile = null;
+let pendingTransferNoteOptions = [];
+
+async function openTransferNotePicker(file = $("transferNoteFile")?.files?.[0]) {
+  if (!activeShift?.id) throw Error("Open or load a shift first.");
+  if (!file) throw Error("Choose a transfer note file first.");
+
+  pendingTransferNoteFile = file;
+  $("transferNoteFileLabel").textContent = file.name;
+  $("transferNoteChoices").innerHTML = '<div class="transfer-note-empty">Finding transfers…</div>';
+  $("transferNoteUploadButton").disabled = true;
+  $("transferNoteModal").classList.remove("hidden");
+
+  try {
+    const transfers = await api("/api/transfers");
+    const associated = transfers.filter((transfer) =>
+      transfer.status === "BALANCES_UPDATED" &&
+      (Number(transfer.from_shift_id) === Number(activeShift.id) ||
+        Number(transfer.to_shift_id) === Number(activeShift.id)),
+    );
+    const withNotes = await Promise.all(associated.map(async (transfer) => ({
+      transfer,
+      notes: await api(`/api/transfers/${transfer.id}/attachments`),
+    })));
+    pendingTransferNoteOptions = withNotes;
+    renderTransferNoteChoices();
+  } catch (error) {
+    $("transferNoteChoices").innerHTML = `<div class="transfer-note-empty note note-err">${esc(error.message)}</div>`;
+  }
+}
+
+function renderTransferNoteChoices() {
+  const options = pendingTransferNoteOptions;
+  const list = $("transferNoteChoices");
+  const available = options.filter(({ notes }) => notes.length < 5);
+  const firstAvailableId = Number(available[0]?.transfer.id);
+  if (!options.length) {
+    list.innerHTML = '<div class="transfer-note-empty">No completed transfers are associated with this shift.</div>';
+    $("transferNoteUploadButton").disabled = true;
+    return;
+  }
+  if (!available.length) {
+    list.innerHTML = '<div class="transfer-note-empty">All associated transfers already have five notes.</div>';
+    $("transferNoteUploadButton").disabled = true;
+    return;
+  }
+  list.innerHTML = options.map(({ transfer, notes }) => {
+    const disabled = notes.length >= 5;
+    const from = chartVesselName(transfer.from_vessel_id);
+    const to = chartVesselName(transfer.to_vessel_id);
+    const date = transfer.shift_date || transfer.transfer_date;
+    return `<label class="transfer-note-option ${disabled ? "is-disabled" : ""}">
+      <input type="radio" name="transferNoteChoice" value="${Number(transfer.id)}" ${Number(transfer.id) === firstAvailableId ? "checked" : ""} ${disabled ? "disabled" : ""}>
+      <span class="transfer-note-option-copy"><strong>Transfer #${Number(transfer.id)} · ${esc(from)} → ${esc(to)}</strong>
+      <span>${date ? `Shift date ${esc(formatDateOnly(date))} · ` : ""}${litres(transfer.initiated_quantity)} L initiated${transfer.received_quantity == null ? "" : ` · ${litres(transfer.received_quantity)} L received`} · ${notes.length}/5 notes</span></span>
+      ${disabled ? '<span class="muted">Full</span>' : ""}
+    </label>`;
+  }).join("");
+  $("transferNoteUploadButton").disabled = false;
+}
+
+function closeTransferNotePicker() {
+  $("transferNoteModal").classList.add("hidden");
+}
+
+async function uploadSelectedTransferNote() {
+  const button = $("transferNoteUploadButton");
+  const transferId = Number(document.querySelector('input[name="transferNoteChoice"]:checked')?.value);
+  const selected = pendingTransferNoteOptions.find(({ transfer }) => Number(transfer.id) === transferId);
+  if (!pendingTransferNoteFile || !selected || selected.notes.length >= 5) return;
+
+  button.disabled = true;
+  button.textContent = "Uploading…";
+  try {
+    const data = new FormData();
+    data.append("file", pendingTransferNoteFile);
+    const attachment = await api("/api/attachments/upload", { method: "POST", body: data });
+    await api(`/api/transfers/${transferId}/attachments`, {
+      method: "POST",
+      body: JSON.stringify({ attachment_id: attachment.id }),
+    });
+    $("transferNoteFile").value = "";
+    pendingTransferNoteFile = null;
+    closeTransferNotePicker();
+    message(`Transfer note linked to Transfer #${transferId}.`, "success");
+    await loadShiftAttachments();
+  } catch (error) {
+    message(error.message, "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Upload note";
+  }
+}
+
+function chooseTransferNoteFile() {
+  const input = $("transferNoteFile");
+  if (input.files?.length) {
+    uploadShiftAttachment("transfer_note");
+    return;
+  }
+  input.click();
 }
 
 async function viewShiftAttachment(attachmentId) {
