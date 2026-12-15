@@ -134,6 +134,44 @@ function select(id, rows, label = "name", blank = false) {
       .map((x) => `<option value="${x.id}">${esc(x[label])}</option>`)
       .join("");
 }
+function vesselProjectName(vessel) {
+  if (vessel.project_name) return vessel.project_name;
+  const project = (projects || []).find((p) => Number(p.id) === Number(vessel.project_id));
+  return project ? project.name : "";
+}
+
+// Builds <option>s for vessels grouped under an <optgroup> per project.
+// optionFn(vessel) returns the <option> HTML for one vessel.
+function groupedVesselOptions(rows, optionFn = (v) => `<option value="${v.id}">${esc(v.name)}</option>`) {
+  const groups = new Map();
+  rows.forEach((vessel) => {
+    const name = vesselProjectName(vessel) || "No project";
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(vessel);
+  });
+  return [...groups.entries()]
+    .sort(([a], [b]) => {
+      if (a === "No project") return 1;
+      if (b === "No project") return -1;
+      return a.localeCompare(b);
+    })
+    .map(([name, list]) =>
+      `<optgroup label="${esc(name)}">${list
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }))
+        .map(optionFn)
+        .join("")}</optgroup>`)
+    .join("");
+}
+
+// Fills a vessel <select> with project-grouped options.
+function vesselSelect(id, rows, placeholder = "", { activeOnly = true } = {}) {
+  const el = $(id);
+  if (!el) return;
+  const list = activeOnly ? rows.filter((x) => x.is_active !== false) : rows;
+  el.innerHTML =
+    (placeholder ? `<option value="">${esc(placeholder)}</option>` : "") +
+    groupedVesselOptions(list);
+}
 function params(data) {
   const q = new URLSearchParams();
   Object.entries(data).forEach(([k, v]) => {
@@ -298,27 +336,15 @@ function populateFuelSources() {
   const sel = $("receiptSourceSelect");
   if (!sel) return;
 
-  sel.innerHTML = '<option value="">Select source</option>';
-
-  vessels
-    .filter(v => v.is_active !== false)
-    .filter(v => v.type == "Tanker")
-    .forEach(v => {
-      const option = document.createElement("option");
-
-      option.value = `vessel:${v.id}`;
-
-      option.textContent = v.project_name
-        ? `${v.name} (${v.project_name})`
-        : v.name;
-
-      sel.appendChild(option);
-    });
-
-  const manual = document.createElement("option");
-  manual.value = "__MANUAL__";
-  manual.textContent = "Other / Manual";
-  sel.appendChild(manual);
+  sel.innerHTML =
+    '<option value="">Select source</option>' +
+    groupedVesselOptions(
+      vessels
+        .filter((v) => v.is_active !== false)
+        .filter((v) => v.type == "Tanker"),
+      (v) => `<option value="vessel:${v.id}">${esc(v.name)}</option>`,
+    ) +
+    '<option value="__MANUAL__">Other / Manual</option>';
 
   toggleManualFuelSource();
 }
@@ -332,32 +358,18 @@ async function loadMaster() {
   ]);
 
   // Existing application dropdowns
-  select("shiftVessel", vessels);
-  if ($("shiftVessel")) {
-    $("shiftVessel").insertAdjacentHTML(
-      "afterbegin",
-      '<option value="" selected>Select a vessel</option>',
-    );
-  }
-  select("transferFrom", vessels);
-  select("transferTo", vessels);
-  select("issueSourceVessel", vessels);
-  $("issueSourceVessel").insertAdjacentHTML("afterbegin", '<option value="" selected>Select source vessel</option>');
-  $("transferReportVessel").innerHTML = '<option value="">All vessels</option>' +
-    vessels.map((vessel) => `<option value="${vessel.id}">${esc(vessel.name)}</option>`).join("");
-  $("issueReportVessel").innerHTML = '<option value="">All vessels</option>' +
-    vessels.map((vessel) => `<option value="${vessel.id}">${esc(vessel.name)}</option>`).join("");
-  select("shiftFuelReportVessel", vessels, "name", true);
+  vesselSelect("shiftVessel", vessels, "Select a vessel");
+  vesselSelect("transferFrom", vessels);
+  vesselSelect("transferTo", vessels);
+  vesselSelect("issueSourceVessel", vessels, "Select source vessel");
+  vesselSelect("transferReportVessel", vessels, "All vessels", { activeOnly: false });
+  vesselSelect("issueReportVessel", vessels, "All vessels", { activeOnly: false });
+  vesselSelect("shiftFuelReportVessel", vessels, "All vessels");
   populateFuelSources();
-  select("productionVessel", vessels);
-  select("soundingVessel", vessels);
-  select("adminShiftVessel", vessels);
-  $("adminShiftVessel").innerHTML =
-    '<option value="">All vessels</option>' +
-    vessels
-      .map((vessel) => `<option value="${vessel.id}">${esc(vessel.name)}</option>`)
-      .join("");
-  select("dashVessel", vessels, "name", true);
+  vesselSelect("productionVessel", vessels);
+  vesselSelect("soundingVessel", vessels);
+  vesselSelect("adminShiftVessel", vessels, "All vessels", { activeOnly: false });
+  vesselSelect("dashVessel", vessels, "All vessels");
   $("dashProject").innerHTML = '<option value="">All projects</option>' +
     projects
       .filter((project) => project.is_active !== false)
@@ -367,8 +379,8 @@ async function loadMaster() {
 
   // Masters dropdowns
   select("masterVesselProject", projects);
-  select("masterEquipmentVessel", vessels);
-  select("masterThresholdVessel", vessels);
+  vesselSelect("masterEquipmentVessel", vessels);
+  vesselSelect("masterThresholdVessel", vessels);
 
   renderMasters();
   renderChartVessels();
@@ -4967,15 +4979,9 @@ function addEquipment() {
 
   if (tbody.querySelector(".new-equipment-row")) return;
 
-  const vesselOptions = vessels
-    .filter((v) => v.is_active !== false)
-    .map(
-      (v) =>
-        `<option value="${v.id}">
-          ${esc(v.name)}
-        </option>`,
-    )
-    .join("");
+  const vesselOptions = groupedVesselOptions(
+    vessels.filter((v) => v.is_active !== false),
+  );
 
   const row = document.createElement("tr");
   row.className = "new-equipment-row";
@@ -7587,7 +7593,7 @@ async function openIotPayload(id) {
     ${payload.errors?.length ? `<div class="note note-err">${payload.errors.map(esc).join("<br>")}</div>` : ""}
     ${payload.warnings?.length ? `<div class="note note-warn">${payload.warnings.map(esc).join("<br>")}</div>` : ""}
     ${payload.status === "READY" ? `<div class="flex mt8"><button class="btn btn-primary" onclick="applyReadyIotPayload(${payload.id})">Apply payload</button></div>` : ""}
-    ${canMap ? `<div class="grid mt8"><div><label for="iotMapVessel">Map external vessel ${esc(payload.external_vessel_id || "")}</label><select id="iotMapVessel"><option value="">Select vessel</option>${options.vessels.map((v) => `<option value="${v.id}" ${currentVessel?.id === v.id ? "selected" : ""}>${esc(v.name)}${v.iot_vessel_id ? ` · ${esc(v.iot_vessel_id)}` : ""}</option>`).join("")}</select></div></div>
+    ${canMap ? `<div class="grid mt8"><div><label for="iotMapVessel">Map external vessel ${esc(payload.external_vessel_id || "")}</label><select id="iotMapVessel"><option value="">Select vessel</option>${groupedVesselOptions(options.vessels, (v) => `<option value="${v.id}" ${currentVessel?.id === v.id ? "selected" : ""}>${esc(v.name)}${v.iot_vessel_id ? ` · ${esc(v.iot_vessel_id)}` : ""}</option>`)}</select></div></div>
       <div id="iotEngineMappings" class="grid mt8">${names.map((name, i) => `<div><label for="iotEngineMap${i}">Vendor engine: ${esc(name)}</label><select id="iotEngineMap${i}" data-engine="${esc(name)}"><option value="">Select equipment</option></select></div>`).join("")}</div>
       <div class="flex mt8"><button class="btn btn-primary" onclick="saveIotPayloadMapping()">Save mapping and apply</button></div>` : ""}
     <details class="mt8"><summary>Raw JSON</summary><pre class="iot-raw-json">${esc(JSON.stringify(payload.raw_payload, null, 2))}</pre></details>
@@ -7690,7 +7696,7 @@ $("soundingVessel").addEventListener("change", loadSoundingShift);
 $("soundingDate").addEventListener("change", loadSoundingShift);
 $("soundingShift").addEventListener("change", loadSoundingShift);
 $("productionProject").addEventListener("change", () =>
-  select(
+  vesselSelect(
     "productionVessel",
     vessels.filter(
       (v) => String(v.project_id) === $("productionProject").value,
