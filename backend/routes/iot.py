@@ -178,7 +178,8 @@ def get_mapping_options(
     vessel_rows = db.scalars(select(Vessel).where(Vessel.is_active.is_(True)).order_by(Vessel.name)).all()
     equipment_rows = db.scalars(select(Equipment).where(Equipment.is_active.is_(True)).order_by(Equipment.name)).all()
     return {
-        "vessels": [{"id": v.id, "name": v.name, "iot_vessel_id": v.iot_vessel_id} for v in vessel_rows],
+        "vessels": [{"id": v.id, "name": v.name, "iot_vessel_id": v.iot_vessel_id,
+                     "project_id": v.project_id} for v in vessel_rows],
         "equipment": [{"id": e.id, "vessel_id": e.vessel_id, "name": e.name,
                        "iot_engine_name": e.iot_engine_name} for e in equipment_rows],
     }
