@@ -29,6 +29,7 @@ from backend.schemas.fuel import (
 )
 from backend.services.fuel_service import FuelService
 from backend.services.impact_service import preview_response
+from backend.services.ownership import ensure_can_correct, is_admin
 
 
 router = APIRouter(
@@ -276,6 +277,11 @@ def record_adjustment(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Adjustment direction must be IN or OUT.",
+        )
+    if not (payload.remarks or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A reason is required for an adjustment.",
         )
 
     try:
@@ -580,18 +586,24 @@ def admin_correct_adjustment(
         )
 
 
-@router.post(
-    "/admin/receipts/{transaction_id}/correct",
-    response_model=FuelTransactionResponse,
-)
+@router.post("/admin/receipts/{transaction_id}/correct", response_model=FuelTransactionResponse)
+@router.post("/receipts/{transaction_id}/correct", response_model=FuelTransactionResponse)
 def admin_correct_receipt(
     transaction_id: int,
     payload: AdminReceiptCorrection,
     dry_run: bool = False,
     db: Session = Depends(db_session),
-    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(get_current_user),
 ):
+    """Correct a receipt: any receipt for admins, own receipts otherwise."""
     def action():
+        transaction = db.get(FuelTransaction, transaction_id)
+        if transaction is None:
+            raise ValueError("Fuel receipt not found.")
+        ensure_can_correct(
+            db, current_user, created_by_user_id=transaction.created_by_user_id,
+            shift=db.get(Shift, transaction.shift_id), what="receipts",
+        )
         return FuelService.correct_admin_receipt(
             db=db,
             transaction_id=transaction_id,
@@ -601,7 +613,7 @@ def admin_correct_receipt(
             remarks=payload.remarks,
             corrected_by_user_id=current_user.id,
             reason=payload.reason,
-            reconcile_downstream=payload.reconcile_downstream or dry_run,
+            reconcile_downstream=is_admin(current_user) and (payload.reconcile_downstream or dry_run),
         )
 
     if dry_run:

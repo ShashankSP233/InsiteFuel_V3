@@ -145,16 +145,15 @@ class AdminDataManagementTests(unittest.TestCase):
             admin_update_shift_operational_data,
             admin_correct_adjustment,
             admin_correct_opening,
-            admin_correct_receipt,
             admin_correct_transfer,
             admin_create_production,
             admin_update_production,
             admin_delete_production,
             admin_create_sounding,
-            admin_update_sounding,
-            admin_delete_sounding,
             remove_shift_attachment,
         )
+        # Receipt and sounding corrections are open to their owners too;
+        # see test_ownership.py.
         admin = SimpleNamespace(id=1, role=UserRole.ADMIN.value)
         operator = SimpleNamespace(id=2, role=UserRole.OPERATOR.value)
         for endpoint in endpoints:

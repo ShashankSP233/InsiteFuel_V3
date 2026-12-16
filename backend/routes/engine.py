@@ -1,8 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
 from typing import Optional
 
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
 from backend.dependencies import db_session, get_current_user, require_roles
+from backend.models.engine import EngineEvent
+from backend.models.shift import Shift
 from backend.models.user import User, UserRole
 from backend.schemas.engine import (
     EngineEventCreate,
@@ -12,6 +15,7 @@ from backend.schemas.engine import (
 )
 from backend.services.engine_service import EngineService
 from backend.services.impact_service import preview_response
+from backend.services.ownership import ensure_can_correct, is_admin
 
 
 router = APIRouter(
@@ -104,6 +108,16 @@ def admin_create_engine_event(
         )
 
 
+def _ensure_can_correct_event(db: Session, user: User, event_id: int) -> None:
+    event = db.get(EngineEvent, event_id)
+    if event is None:
+        raise ValueError("Engine event not found")
+    ensure_can_correct(
+        db, user, created_by_user_id=event.created_by_user_id,
+        shift=db.get(Shift, event.shift_id), what="engine events",
+    )
+
+
 @router.put(
     "/shift/{shift_id}/events/{event_id}",
     response_model=EngineEventResponse,
@@ -114,9 +128,11 @@ def admin_update_engine_event(
     data: EngineEventAdminUpdate,
     dry_run: bool = False,
     db: Session = Depends(db_session),
-    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(get_current_user),
 ):
+    """Correct an engine event: any event for admins, own events otherwise."""
     def action():
+        _ensure_can_correct_event(db, current_user, event_id)
         return EngineService.update_engine_event(
             db=db,
             event_id=event_id,
@@ -129,7 +145,7 @@ def admin_update_engine_event(
             remarks=data.remarks,
             corrected_by_user_id=current_user.id,
             reason=data.reason,
-            reconcile_downstream=data.reconcile_downstream or dry_run,
+            reconcile_downstream=is_admin(current_user) and (data.reconcile_downstream or dry_run),
         )
 
     if dry_run:
@@ -157,16 +173,18 @@ def admin_delete_engine_event(
     data: EngineEventDeleteRequest,
     dry_run: bool = False,
     db: Session = Depends(db_session),
-    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(get_current_user),
 ):
+    """Delete an engine event: any event for admins, own events otherwise."""
     def action():
+        _ensure_can_correct_event(db, current_user, event_id)
         EngineService.delete_engine_event(
             db=db,
             event_id=event_id,
             shift_id=shift_id,
             deleted_by_user_id=current_user.id,
             reason=data.reason,
-            reconcile_downstream=data.reconcile_downstream or dry_run,
+            reconcile_downstream=is_admin(current_user) and (data.reconcile_downstream or dry_run),
         )
 
     if dry_run:

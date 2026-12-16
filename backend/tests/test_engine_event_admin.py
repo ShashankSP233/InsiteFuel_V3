@@ -118,10 +118,10 @@ class EngineEventAdminTests(unittest.TestCase):
     def test_all_admin_routes_reject_non_admin_and_allow_admin(self):
         operator = SimpleNamespace(id=2, role=UserRole.OPERATOR.value)
         admin = SimpleNamespace(id=1, role=UserRole.ADMIN.value)
+        # Update and delete are also open to the event's owner on an open,
+        # latest shift; see test_ownership.py.
         for endpoint in (
             admin_create_engine_event,
-            admin_update_engine_event,
-            admin_delete_engine_event,
         ):
             dependency = signature(endpoint).parameters["current_user"].default.dependency
             with self.subTest(endpoint=endpoint.__name__):

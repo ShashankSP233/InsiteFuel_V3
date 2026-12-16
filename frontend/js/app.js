@@ -456,11 +456,12 @@ async function confirmWithImpact({ title, url, method = "POST", body, intro = ""
 }
 
 // Returns the entered string, or null when cancelled (mirrors prompt()).
-async function uiPrompt(label, defaultValue = "", { title = "Enter a value", required = false, type = "text", confirmLabel = "OK", help = "" } = {}) {
+async function uiPrompt(label, defaultValue = "", { title = "Enter a value", required = false, type = "text", confirmLabel = "OK", help = "", danger = false } = {}) {
   const result = await openDialog({
     title,
     fields: [{ name: "value", label, value: defaultValue ?? "", required, type: type === "textarea" ? "textarea" : type, help }],
     confirmLabel,
+    danger,
   });
   if (result === null) return null;
   return result.value == null ? "" : String(result.value);
@@ -1282,6 +1283,7 @@ async function loadShiftReport() {
     const transactions = r.transactions || [];
     const engineEvents = await api(`/api/engine/events?shift_id=${activeShift.id}`);
     const engineEventById = new Map(engineEvents.map((event) => [Number(event.id), event]));
+    shiftEntryCache = { transactions, engineEventById };
     const equipmentNameById = new Map(equipment.map((item) => [Number(item.id), item.name]));
 
     table(
@@ -1358,24 +1360,196 @@ async function loadShiftReport() {
         ? engineEventById.get(Number(t.reference_id))?.remarks
         : t.remarks;
 
+      const actions = [];
+      if (isEngineEvent && canCorrectOwnEntry(engineEventById.get(Number(t.reference_id))?.created_by_user_id)) {
+        actions.push(`<button class="btn btn-sm" type="button" onclick="editOwnEngineEvent(${Number(t.reference_id)})">Edit</button>`);
+        actions.push(`<button class="btn btn-sm btn-danger" type="button" onclick="deleteOwnEngineEvent(${Number(t.reference_id)})">Delete</button>`);
+      } else if (t.transaction_type === "RECEIPT" && !t.reference_type && canCorrectOwnEntry(t.created_by_user_id)) {
+        actions.push(`<button class="btn btn-sm" type="button" onclick="editOwnReceipt(${Number(t.id)})">Edit</button>`);
+      }
+
       return [
         formatDateTime(t.transaction_date),
         type,
         details,
         `${litres(t.quantity)} L`,
         esc(operatorRemark || "-"),
+        actions.join(" "),
       ];
     });
 
     table(
       "shiftEvents",
-      ["Time", "Type", "Details", "Quantity", "Remarks"],
+      ["Time", "Type", "Details", "Quantity", "Remarks", ""],
       eventRows,
     );
   } catch (e) {
     message(e.message, "error");
   }
 }
+// ------------------------------------------------------------
+// Correcting your own entries on the shift screen. Allowed while the shift is
+// open and is the vessel's latest; anything else goes through an
+// administrator in Shift management. The server enforces the same rule.
+// ------------------------------------------------------------
+let shiftEntryCache = { transactions: [], engineEventById: new Map() };
+
+function canCorrectOwnEntry(createdByUserId) {
+  return Boolean(
+    activeShift &&
+      activeShift.status === "OPEN" &&
+      !activeShift.has_later_shift &&
+      me &&
+      Number(createdByUserId) === Number(me.id),
+  );
+}
+
+async function editOwnReceipt(transactionId) {
+  try {
+    const t = shiftEntryCache.transactions.find((row) => Number(row.id) === Number(transactionId));
+    if (!t) throw Error("Receipt not found. Refresh the shift and try again.");
+    const form = await openDialog({
+      title: "Correct fuel received",
+      message: `Recorded ${formatDateTime(t.transaction_date)}: ${litres(t.quantity)} L.`,
+      fields: [
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", value: t.quantity, required: true,
+          validate: (value) => (value > 0 ? "" : "Quantity must be greater than zero.") },
+        { name: "fuel_source", label: "Source name", value: t.fuel_source || "" },
+        { name: "remarks", label: "Remarks", type: "textarea", rows: 2, value: t.remarks || "" },
+        { name: "reason", label: "Reason for the correction", type: "textarea", rows: 2, required: true },
+      ],
+      confirmLabel: "Save correction",
+    });
+    if (!form) return;
+    await api(`/api/fuel/receipts/${t.id}/correct`, {
+      method: "POST",
+      body: JSON.stringify({
+        quantity: form.quantity,
+        source_vessel_id: t.source_vessel_id ?? null,
+        fuel_source: form.fuel_source.trim() || null,
+        remarks: form.remarks.trim() || null,
+        reason: form.reason.trim(),
+      }),
+    });
+    message("Receipt corrected.", "success");
+    await loadShiftReport();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+async function editOwnEngineEvent(eventId) {
+  try {
+    const event = shiftEntryCache.engineEventById.get(Number(eventId));
+    if (!event) throw Error("Engine event not found. Refresh the shift and try again.");
+    const form = await openDialog({
+      title: `Correct engine run #${event.id}`,
+      fields: [
+        { name: "start", label: "Start", type: "datetime-local", value: adminDateTimeInput(event.start_time), required: true },
+        { name: "stop", label: "Stop", type: "datetime-local", value: adminDateTimeInput(event.stop_time), required: true,
+          validate: (value, values) => (new Date(value) > new Date(values.start) ? "" : "Stop must be after start.") },
+        { name: "lph", label: "Rate (L/hr)", type: "number", min: 0, step: "0.001", value: event.lph_rate, required: true },
+        { name: "consumption", label: "Consumption (L)", type: "number", min: 0, step: "0.001", value: "",
+          help: "Leave empty to calculate it from the running time and rate." },
+        { name: "remarks", label: "Remarks", type: "textarea", rows: 2, value: event.remarks || "" },
+        { name: "reason", label: "Reason for the correction", type: "textarea", rows: 2, required: true },
+      ],
+      confirmLabel: "Save correction",
+    });
+    if (!form) return;
+    await api(`/api/engine/shift/${activeShift.id}/events/${event.id}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        equipment_id: event.equipment_id,
+        start_time: new Date(form.start).toISOString(),
+        stop_time: new Date(form.stop).toISOString(),
+        lph_rate: form.lph,
+        consumption: form.consumption,
+        remarks: form.remarks.trim() || null,
+        reason: form.reason.trim(),
+      }),
+    });
+    message(`Engine run #${event.id} corrected.`, "success");
+    await loadShiftReport();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+async function deleteOwnEngineEvent(eventId) {
+  try {
+    const reason = await uiPrompt("Reason for deleting this engine run:", "", {
+      title: `Delete engine run #${eventId}`, required: true, confirmLabel: "Delete", danger: true,
+    });
+    if (reason === null) return;
+    await api(`/api/engine/shift/${activeShift.id}/events/${eventId}`, {
+      method: "DELETE",
+      body: JSON.stringify({ reason: reason.trim() }),
+    });
+    message(`Engine run #${eventId} deleted.`, "success");
+    await loadShiftReport();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+async function deleteOwnSounding(soundingId) {
+  try {
+    const reason = await uiPrompt("Reason for deleting this sounding:", "", {
+      title: "Delete sounding", required: true, confirmLabel: "Delete", danger: true,
+    });
+    if (reason === null) return;
+    await api(`/api/soundings/shift/${activeShift.id}/${soundingId}`, {
+      method: "DELETE",
+      body: JSON.stringify({ reason: reason.trim() }),
+    });
+    message("Sounding deleted.", "success");
+    await loadShiftAttachments();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+// Manager/Administrator: add a fuel adjustment (IN or OUT) to the open shift,
+// e.g. to match a physical sounding. Later corrections go through Shift
+// management.
+async function addAdjustment() {
+  try {
+    if (!activeShift) throw Error("Load a shift first.");
+    if (activeShift.status !== "OPEN") throw Error("Adjustments can only be added to an open shift.");
+    const form = await openDialog({
+      title: "Add fuel adjustment",
+      message: `${vesselNameById(activeShift.vessel_id)} · ${formatDateOnly(activeShift.shift_date)} · ${statusLabel(activeShift.shift_name)}`,
+      fields: [
+        { name: "direction", label: "Direction", type: "select", required: true, value: "IN",
+          options: [["IN", "Add fuel (IN)"], ["OUT", "Remove fuel (OUT)"]] },
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", required: true,
+          validate: (value) => (value > 0 ? "" : "Quantity must be greater than zero.") },
+        { name: "remarks", label: "Reason", type: "textarea", rows: 2, required: true,
+          help: "Recorded in the ledger and the audit log." },
+      ],
+      confirmLabel: "Add adjustment",
+    });
+    if (!form) return;
+    await api("/api/fuel/adjustment", {
+      method: "POST",
+      body: JSON.stringify({
+        vessel_id: activeShift.vessel_id,
+        shift_date: String(activeShift.shift_date).slice(0, 10),
+        shift_name: activeShift.shift_name,
+        transaction_type: "ADJUSTMENT",
+        quantity: form.quantity,
+        adjustment_direction: form.direction,
+        remarks: form.remarks.trim(),
+      }),
+    });
+    message("Adjustment added.", "success");
+    await loadShiftReport();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
 async function changeOpeningFuel() {
   try {
     if (!activeShift) {
@@ -2626,6 +2800,9 @@ async function loadShiftAttachments() {
         type: "SOUNDING",
         filename: `Sounding ${index + 1} of 5`,
         attachment_id: sounding.attachment_id,
+        delete_action: canCorrectOwnEntry(sounding.submitted_by_user_id)
+          ? `deleteOwnSounding(${Number(sounding.id)})`
+          : null,
       });
     });
 
@@ -2680,12 +2857,15 @@ async function loadShiftAttachments() {
               <div>${esc(item.filename)}</div>
             </div>
 
-            <a
-              href="#"
-              onclick="viewShiftAttachment(${item.attachment_id}); return false;"
-            >
-              View
-            </a>
+            <div class="flex">
+              <a
+                href="#"
+                onclick="viewShiftAttachment(${item.attachment_id}); return false;"
+              >
+                View
+              </a>
+              ${item.delete_action ? `<button class="btn btn-sm btn-danger" type="button" onclick="${item.delete_action}">Delete</button>` : ""}
+            </div>
           </div>
         `,
       )

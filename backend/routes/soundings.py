@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models.attachment import Attachment
+from backend.models.shift import Shift
 from backend.models.sounding import Sounding
 from backend.models.user import User, UserRole
 from backend.schemas.sounding import (
@@ -18,6 +19,7 @@ from backend.schemas.sounding import (
     SoundingStatusResponse,
 )
 from backend.dependencies import get_current_user, require_roles
+from backend.services.ownership import ensure_can_correct
 from backend.services.sounding_service import SoundingService
 
 
@@ -84,18 +86,29 @@ def admin_create_sounding(
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@router.put(
-    "/admin/{shift_id}/{sounding_id}",
-    response_model=SoundingResponse,
-)
+def _ensure_can_correct_sounding(db: Session, user: User, sounding_id: int) -> None:
+    sounding = db.get(Sounding, sounding_id)
+    if sounding is None:
+        raise ValueError("Sounding not found.")
+    ensure_can_correct(
+        db, user, created_by_user_id=sounding.submitted_by_user_id,
+        shift=db.get(Shift, sounding.shift_id) if sounding.shift_id else None,
+        what="soundings",
+    )
+
+
+@router.put("/admin/{shift_id}/{sounding_id}", response_model=SoundingResponse)
+@router.put("/shift/{shift_id}/{sounding_id}", response_model=SoundingResponse)
 def admin_update_sounding(
     shift_id: int,
     sounding_id: int,
     data: AdminSoundingUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(get_current_user),
 ):
+    """Replace a sounding photo: any sounding for admins, own soundings otherwise."""
     try:
+        _ensure_can_correct_sounding(db, current_user, sounding_id)
         sounding = SoundingService.update_sounding_attachment(
             db=db,
             sounding_id=sounding_id,
@@ -112,18 +125,18 @@ def admin_update_sounding(
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@router.delete(
-    "/admin/{shift_id}/{sounding_id}",
-    response_model=dict,
-)
+@router.delete("/admin/{shift_id}/{sounding_id}", response_model=dict)
+@router.delete("/shift/{shift_id}/{sounding_id}", response_model=dict)
 def admin_delete_sounding(
     shift_id: int,
     sounding_id: int,
     data: AdminSoundingDelete,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(get_current_user),
 ):
+    """Delete a sounding: any sounding for admins, own soundings otherwise."""
     try:
+        _ensure_can_correct_sounding(db, current_user, sounding_id)
         SoundingService.delete_sounding(
             db=db,
             sounding_id=sounding_id,
