@@ -2631,3 +2631,57 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
   cursor: default;
   color: var(--ink3);
 }
+
+/* ============================================================
+   LUBRICANT REGISTER — wide table laid out like the paper register
+   ============================================================ */
+.lub-register {
+  max-height: 70vh;
+}
+.lub-register table {
+  width: auto;
+  min-width: 100%;
+}
+.lub-register th,
+.lub-register td {
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+.lub-register th.lub-group {
+  text-align: center;
+  border-left: 1px solid var(--border-strong);
+}
+.lub-register thead tr:nth-child(2) th {
+  top: 33px;
+}
+.lub-register .lub-group-1 {
+  background: var(--accent-bg);
+}
+.lub-register th.lub-group-1 {
+  background: #e3ecfa;
+}
+.lub-register .lub-date {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-right: 1px solid var(--border-strong);
+  font-weight: 600;
+}
+.lub-register th.lub-date {
+  z-index: 3;
+  background: var(--surface2);
+}
+.lub-register .lub-remarks {
+  white-space: normal;
+  min-width: 160px;
+  max-width: 260px;
+  color: var(--ink3);
+}
+.lub-register .muted-num {
+  color: var(--ink4);
+}
+.lub-register .lub-closing td {
+  border-top: 2px solid var(--border-strong);
+  background: var(--surface2);
+}

@@ -25,6 +25,7 @@ const AUDIT_CATEGORY_META = {
   production: { label: "Production", tone: "" },
   files: { label: "File", tone: "" },
   masters: { label: "Setup", tone: "" },
+  lubricants: { label: "Lubricant", tone: "green" },
   users: { label: "Users", tone: "yellow" },
   access: { label: "Sign-in", tone: "" },
   iot: { label: "IoT", tone: "" },
@@ -231,6 +232,16 @@ function auditChangesHtml(entry) {
   return `<details class="audit-raw"><summary>${heading}</summary><div class="audit-changes table-wrap"><table class="diff-table"><tbody>${rows.join("")}</tbody></table></div></details>`;
 }
 
+const LUBRICANT_CHANGE_WORDS = {
+  RECEIPT: "a receipt",
+  CONSUMPTION: "consumption",
+  ADJUSTMENT_IN: "an adjustment up",
+  ADJUSTMENT_OUT: "an adjustment down",
+  TRANSFER_OUT: "a transfer",
+  TRANSFER_IN: "a transfer",
+};
+const lubQty = (value, unit = "") => `${f(value)}${unit ? ` ${unit}` : ""}`;
+
 // One sentence describing what happened, written for non-technical readers.
 // Returns escaped HTML (without the actor's name, which is added in front).
 function auditSentence(entry) {
@@ -352,6 +363,25 @@ function auditSentence(entry) {
     case "UPDATE_EQUIPMENT": return `updated the equipment ${b(named(n, ctx.equipment_name || "—"))}`;
     case "CREATE_VESSEL_TYPE": return `added the vessel type ${b(named(n, "—"))}`;
     case "UPDATE_VESSEL_TYPE": return `updated the vessel type ${b(named(n, "—"))}`;
+
+    // Lubricants
+    case "CREATE_LUBRICANT": return `added the lubricant ${b(named(n, "—"))} (${esc(n.unit || "L")})`;
+    case "UPDATE_LUBRICANT": return `updated the lubricant ${b(n.name || o.name || "—")}`;
+    case "ADD_VESSEL_LUBRICANT":
+      return `started tracking ${b(n.lubricant || "a lubricant")} on ${b(ctx.vessel_name || "the vessel")} with ${b(lubQty(n.opening_quantity, n.unit))} opening stock on ${b(formatDateOnly(n.opening_date))}`;
+    case "UPDATE_VESSEL_LUBRICANT":
+      return n.is_active
+        ? `resumed tracking ${b(n.lubricant || "a lubricant")} on ${b(ctx.vessel_name || "the vessel")}`
+        : `stopped tracking ${b(n.lubricant || "a lubricant")} on ${b(ctx.vessel_name || "the vessel")}`;
+    case "RECORD_LUBRICANT_CHANGE":
+      return `recorded ${esc(LUBRICANT_CHANGE_WORDS[n.transaction_type] || "a change")} of ${b(lubQty(n.quantity, n.unit))} ${b(n.lubricant || "lubricant")} on ${b(ctx.vessel_name || "the vessel")} for ${b(formatDateOnly(n.entry_date))}`;
+    case "TRANSFER_LUBRICANT":
+      return `transferred ${b(lubQty(n.quantity, n.unit))} ${b(n.lubricant || "lubricant")} from ${b(entry.refs?.[`vessel:${n.from_vessel_id}`] || "a vessel")} to ${b(entry.refs?.[`vessel:${n.to_vessel_id}`] || "a vessel")} on ${b(formatDateOnly(n.entry_date))}`;
+    case "VOID_LUBRICANT_CHANGE": {
+      const what = o.transaction_type === "TRANSFER_OUT" || o.transaction_type === "TRANSFER_IN"
+        ? "transfer" : (LUBRICANT_CHANGE_WORDS[o.transaction_type] || "change");
+      return `voided the ${esc(what)} of ${b(lubQty(o.quantity, o.unit))} ${b(o.lubricant || "lubricant")} on ${b(ctx.vessel_name || "the vessel")} dated ${b(formatDateOnly(o.entry_date))}`;
+    }
 
     // Users
     case "CREATE_USER": return `created the account ${b(target)} (${esc(ROLE_LABELS?.[n.role] || n.role || "")})`;

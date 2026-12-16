@@ -21,6 +21,7 @@ update it, and the rules to keep when changing it.
 - [The fuel ledger](#the-fuel-ledger)
 - [Transfers and fuel issues](#transfers-and-fuel-issues)
 - [Soundings, transfer notes and attachments](#soundings-transfer-notes-and-attachments)
+- [Lubricants](#lubricants)
 - [IoT integration](#iot-integration)
 - [Dashboard low-fuel alert](#dashboard-low-fuel-alert)
 - [Audit log](#audit-log)
@@ -65,7 +66,7 @@ There are three roles. Administrators can do everything.
 | --- | --- |
 | **Operator** | Start or continue a shift; record fuel received and engine running; upload bills, transfer notes and sounding photos; enter advancement and dredging hours; close the shift. Start a transfer, confirm receiving one, and request a fuel issue. Correct or delete their **own** entries while the shift is open and is the vessel's latest. |
 | **Manager** | Everything an operator can, plus: approve or reject transfers and fuel issues; set a vessel's first opening fuel; add fuel adjustments; change opening fuel when no later shift exists; manage projects, sites, vessels, equipment and low-fuel levels; see the dashboard, reports, charts, production and soundings pages. |
-| **Administrator** | Everything, plus: Shift management (correct any record on any shift, reopen and close shifts, with a preview of the effect on later shifts), voiding transfers, vessel types, the audit log, users and backups, and the IoT inbox. |
+| **Administrator** | Everything, plus: Shift management (correct any record on any shift, reopen and close shifts, with a preview of the effect on later shifts), voiding transfers, vessel types, the audit log, users and backups, lubricants, and the IoT inbox. |
 
 The backend enforces these rules; hiding a button in the UI is never the
 only check.
@@ -79,6 +80,14 @@ only check.
   opening. A vessel's very first shift is set up by a manager with **Set
   initial opening**.
 - A shift cannot be created for a date after today (IST).
+- **Only one shift today:** when starting (or while working) a MORNING
+  shift, tick "Only one shift today" if no evening shift will be worked.
+  When the morning closes, its EVENING is recorded automatically: opened
+  and closed at once with the morning's closing fuel, no entries, and
+  marked "Not worked (single-shift day)". The chain then continues with the
+  next day's MORNING. The evening is created at close and not earlier,
+  because a morning that already has a later shift can no longer take fuel
+  entries.
 - Fuel entries are only possible on the vessel's latest shift. Changing an
   earlier shift would change every later balance, so that goes through Shift
   management (administrators), which shows the effect first.
@@ -183,6 +192,39 @@ shift, even if that shift is already closed.
   in `<storage>/attachments`.
 - **Shift archive:** administrators can download a zip of chosen vessels'
   shifts over a date range, with a CSV per shift and its attachments.
+
+## Lubricants
+
+Administrators keep each vessel's lubricant stock on the **Lubricants** page.
+Unlike fuel, nothing is recorded per shift: a change is entered when it
+happens, which may be weekly, monthly or less often.
+
+- **Lubricant types** (engine oil, gear oil, grease, ...) are one list for
+  the whole company, kept in Masters → Lubricants, each in litres or kg.
+  The unit can't change once a vessel has stock of it recorded.
+- **Add lubricant to vessel** starts tracking a lubricant on a vessel with
+  its stock on board on a given date (an *opening* entry). Changes before
+  that date can't be recorded. **Stop tracking** needs the stock to be zero
+  first; the history stays.
+- **Record a change:** received, consumed, transferred to another vessel, or
+  an adjustment up or down after a stock check. A date in the past is
+  allowed, a future date is not. A transfer writes the outgoing side on the
+  sender and the incoming side on the receiver in one step, and starts
+  tracking the lubricant on the receiver (opening 0) if it wasn't already.
+  There is no approval step: the administrator is the approver.
+- **No negative stock on any day.** Entries are taken in date order, so a
+  back-dated entry is checked against everything after it as well.
+- **Corrections:** a wrong entry is **voided** with a reason. That records a
+  reversal on the same date and keeps both rows; voiding a transfer cancels
+  both sides. Entries are never edited or deleted.
+- **Register:** for a date range, one row per day with changes and, per
+  lubricant, opening balance, received, consumption, transferred, balance
+  and remarks, the layout of the paper register. **Export Excel** downloads
+  the same layout.
+
+The data is in `lubricants`, `vessel_lubricants` and the append-only
+`lubricant_transactions` (`backend/services/lubricant_service.py`). Every
+change is in the audit log under "Lubricants".
 
 ## IoT integration
 

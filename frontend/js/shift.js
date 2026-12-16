@@ -88,6 +88,7 @@ async function loadMaster() {
 
   renderMasters();
   renderChartVessels();
+  if (isAdmin()) loadLubricantTypes().catch((e) => message(e.message, "error"));
   renderShiftArchiveVessels();
 }
 

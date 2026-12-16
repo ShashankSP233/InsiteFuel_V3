@@ -115,6 +115,7 @@ const PAGES = {
   adminShifts: { title: "Shift management", subtitle: "Find any shift, correct its records and reconcile later shifts.", role: "ADMIN" },
   audit: { title: "Audit log", subtitle: "Every change made in the system, who made it and why.", role: "ADMIN" },
   users: { title: "Users & backup", subtitle: "User accounts, roles, project access and database backups.", role: "ADMIN" },
+  lubricants: { title: "Lubricants", subtitle: "Lubricant stock on each vessel: received, consumed and transferred.", role: "ADMIN" },
   iotInbox: { title: "IoT inbox", subtitle: "Data received from on-board sensors and its processing status.", role: "ADMIN" },
 };
 
@@ -173,6 +174,7 @@ async function showPage(page, { load = true, history: historyMode = "push" } = {
     if (page === "adminShifts") await loadAdminShifts();
     if (page === "audit") await loadAudit(true);
     if (page === "iotInbox") await loadIotPayloads();
+    if (page === "lubricants") await loadLubricantsPage();
   } catch (e) {
     message(e.message, "error");
   }

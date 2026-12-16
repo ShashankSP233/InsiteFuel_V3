@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fbf'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='700' font-size='14' fill='white' text-anchor='middle'%3EIF%3C/text%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-12" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-13" />
   </head>
 
   <body>
@@ -67,6 +67,7 @@
             <button class="nav-item tab-btn top-quick-dup" type="button" data-page="audit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg><span>Audit log</span></button>
             <button class="nav-item tab-btn" type="button" data-page="users"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg><span>Users & backup</span></button>
             <button class="nav-item tab-btn" type="button" data-page="iotInbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg><span>IoT inbox</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="lubricants"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z"/></svg><span>Lubricants</span></button>
             </div>
           </div>
         </nav>
@@ -1181,6 +1182,20 @@
           </div>
 
 
+          <!-- LUBRICANTS (admin only) -->
+
+          <div class="card admin-only">
+            <div class="section-head"><span class="dot"></span>Lubricants</div>
+            <p class="muted">The lubricant types used across the fleet. Each vessel then picks the ones it carries on the Lubricants page.</p>
+            <div id="lubricantTypesList" class="table-wrap"></div>
+            <div class="grid mt8">
+              <div><label for="masterLubricantName">New lubricant</label><input id="masterLubricantName" maxlength="100" placeholder="e.g. Engine oil 15W40" /></div>
+              <div><label for="masterLubricantUnit">Unit</label><select id="masterLubricantUnit"><option value="L">Litres (L)</option><option value="kg">Kilograms (kg)</option></select></div>
+            </div>
+            <button class="btn btn-primary mt8" type="button" onclick="createLubricant()">Add lubricant</button>
+          </div>
+
+
           <!-- VESSELS -->
 
           <div class="card">
@@ -1728,6 +1743,7 @@
                   <option value="production">Production</option>
                   <option value="files">Files</option>
                   <option value="masters">Setup (projects, sites, vessels)</option>
+                  <option value="lubricants">Lubricants</option>
                   <option value="users">User accounts</option>
                   <option value="access">Sign-ins</option>
                   <option value="iot">IoT</option>
@@ -1792,6 +1808,55 @@
           <div id="iotPayloadDetail"></div>
         </section>
 
+        <section id="lubricants" class="tabPage hidden">
+          <div class="card">
+            <div class="section-head"><span class="dot"></span>Vessel</div>
+            <div class="grid">
+              <div><label for="lubVessel">Vessel</label><select id="lubVessel" onchange="loadLubricantVessel()"></select></div>
+              <div class="flex" style="align-items:end">
+                <button class="btn" type="button" onclick="addLubricantToVessel()">Add lubricant to vessel</button>
+              </div>
+            </div>
+            <div id="lubBalances" class="table-wrap mt8"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-head"><span class="dot"></span>Record a change</div>
+            <p class="muted">Record lubricant received, used, moved to another vessel or corrected after a stock check. It takes effect at once.</p>
+            <div class="grid">
+              <div><label for="lubEntryDate">Date</label><input id="lubEntryDate" type="date" /></div>
+              <div><label for="lubEntryLubricant">Lubricant</label><select id="lubEntryLubricant"></select></div>
+              <div><label for="lubEntryKind">Change</label><select id="lubEntryKind" onchange="updateLubricantEntryForm()">
+                <option value="CONSUMPTION">Consumed</option>
+                <option value="RECEIPT">Received</option>
+                <option value="TRANSFER">Transferred to another vessel</option>
+                <option value="ADJUSTMENT_IN">Adjustment + (stock found)</option>
+                <option value="ADJUSTMENT_OUT">Adjustment &minus; (stock missing)</option>
+              </select></div>
+              <div><label for="lubEntryQuantity">Quantity</label><input id="lubEntryQuantity" type="number" min="0" step="0.001" placeholder="0" /></div>
+              <div id="lubEntryToWrap" class="hidden"><label for="lubEntryTo">To vessel</label><select id="lubEntryTo"></select></div>
+              <div><label for="lubEntryRemarks">Remarks <span class="muted">(optional)</span></label><input id="lubEntryRemarks" maxlength="500" placeholder="e.g. Engine oil top-up" /></div>
+            </div>
+            <button class="btn btn-primary mt8" type="button" onclick="recordLubricantChange()">Record change</button>
+          </div>
+
+          <div class="card">
+            <div class="section-head"><span class="dot"></span>Register</div>
+            <div class="grid">
+              <div><label for="lubFrom">From</label><input id="lubFrom" type="date" /></div>
+              <div><label for="lubTo">To</label><input id="lubTo" type="date" /></div>
+              <div class="flex" style="align-items:end">
+                <button class="btn btn-primary" type="button" onclick="loadLubricantRegister()">Show</button>
+                <button class="btn" type="button" onclick="exportLubricantRegister()">Export Excel</button>
+              </div>
+            </div>
+            <div id="lubRegister" class="table-wrap lub-register mt8"></div>
+            <div class="section-head mt12"><span class="dot"></span>Entries</div>
+            <p class="muted">Every change in the period. A wrong entry is voided, which records a reversal; nothing is deleted.</p>
+            <div id="lubEntries" class="table-wrap mt8"></div>
+          </div>
+        </section>
+
       </main>
       </div>
       <div id="latestShiftModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="latestShiftTitle" onclick="if(event.target === this) closeLatestOpenShiftPicker()">
@@ -1821,20 +1886,21 @@
     <script src="/ui/vendor/chart-4.6.3.umd.min.js"></script>
     <!-- Classic scripts sharing one global scope (the page uses inline onclick
          handlers). Order matters: core.js first, main.js last. -->
-    <script src="/ui/js/core.js?v=ui-refine-12"></script>
-    <script src="/ui/js/shift.js?v=ui-refine-12"></script>
-    <script src="/ui/js/transfers.js?v=ui-refine-12"></script>
-    <script src="/ui/js/production.js?v=ui-refine-12"></script>
-    <script src="/ui/js/attachments.js?v=ui-refine-12"></script>
-    <script src="/ui/js/soundings.js?v=ui-refine-12"></script>
-    <script src="/ui/js/dashboard.js?v=ui-refine-12"></script>
-    <script src="/ui/js/reports.js?v=ui-refine-12"></script>
-    <script src="/ui/js/charts.js?v=ui-refine-12"></script>
-    <script src="/ui/js/masters.js?v=ui-refine-12"></script>
-    <script src="/ui/js/admin-shifts.js?v=ui-refine-12"></script>
-    <script src="/ui/js/audit.js?v=ui-refine-12"></script>
-    <script src="/ui/js/users.js?v=ui-refine-12"></script>
-    <script src="/ui/js/iot.js?v=ui-refine-12"></script>
-    <script src="/ui/js/main.js?v=ui-refine-12"></script>
+    <script src="/ui/js/core.js?v=ui-refine-13"></script>
+    <script src="/ui/js/shift.js?v=ui-refine-13"></script>
+    <script src="/ui/js/transfers.js?v=ui-refine-13"></script>
+    <script src="/ui/js/production.js?v=ui-refine-13"></script>
+    <script src="/ui/js/attachments.js?v=ui-refine-13"></script>
+    <script src="/ui/js/soundings.js?v=ui-refine-13"></script>
+    <script src="/ui/js/dashboard.js?v=ui-refine-13"></script>
+    <script src="/ui/js/reports.js?v=ui-refine-13"></script>
+    <script src="/ui/js/charts.js?v=ui-refine-13"></script>
+    <script src="/ui/js/masters.js?v=ui-refine-13"></script>
+    <script src="/ui/js/admin-shifts.js?v=ui-refine-13"></script>
+    <script src="/ui/js/audit.js?v=ui-refine-13"></script>
+    <script src="/ui/js/users.js?v=ui-refine-13"></script>
+    <script src="/ui/js/iot.js?v=ui-refine-13"></script>
+    <script src="/ui/js/lubricants.js?v=ui-refine-13"></script>
+    <script src="/ui/js/main.js?v=ui-refine-13"></script>
   </body>
 </html>
