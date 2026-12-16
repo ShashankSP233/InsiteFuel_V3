@@ -9,3 +9,5 @@ backups/*
 storage/*
 trail1.json
 smaplextrl.json
+# Personal machine monitor, not part of the app
+InsiteFuel-monitor.ps1
