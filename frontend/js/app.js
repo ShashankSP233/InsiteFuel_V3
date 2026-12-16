@@ -303,6 +303,76 @@ async function uiConfirm(text, { title = "Please confirm", confirmLabel = "Confi
   return (await openDialog({ title, message: text, confirmLabel, danger })) !== null;
 }
 
+// "Field | Before | After" table for a confirmation dialog.
+// rows: [[label, before, after]] — unchanged rows are dropped.
+function diffTableHtml(rows) {
+  const changed = rows.filter(([, before, after]) => String(before ?? "—") !== String(after ?? "—"));
+  if (!changed.length) return "";
+  return `<div class="table-wrap mt8"><table class="diff-table"><thead><tr><th></th><th>Before</th><th>After</th></tr></thead><tbody>${changed
+    .map(([label, before, after]) => `<tr><td>${esc(label)}</td><td>${esc(before ?? "—")}</td><td><strong>${esc(after ?? "—")}</strong></td></tr>`)
+    .join("")}</tbody></table></div>`;
+}
+
+function litresDelta(before, after) {
+  if (before == null || after == null) return "";
+  const delta = Number(after) - Number(before);
+  if (!delta) return "";
+  return ` <span class="${delta > 0 ? "change-up" : "change-down"}">(${delta > 0 ? "+" : "−"}${litres(Math.abs(delta))})</span>`;
+}
+
+// Table of shifts whose balances a correction changes, from a dry run.
+function impactTableHtml(preview) {
+  const rows = preview.affected_shifts || [];
+  if (!rows.length) {
+    return `<div class="note note-ok mt8">No shift balances change.</div>`;
+  }
+  const negatives = rows.filter((row) => row.negative);
+  const vesselCount = new Set(rows.map((row) => row.vessel_id)).size;
+  const summary = negatives.length
+    ? `<div class="note note-err impact-summary"><strong>This change can't be saved.</strong> It would leave ${negatives.length === 1 ? "a shift" : `${negatives.length} shifts`} below zero: ${negatives.map((row) => esc(row.label)).join("; ")}. Correct ${negatives.length === 1 ? "that shift" : "those shifts"} first (for example engine events or transfers), then try again.</div>`
+    : `<div class="note impact-summary">${rows.length === 1
+      ? "Only this shift's balance changes."
+      : `${rows.length} shift balances will be recalculated${vesselCount > 1 ? ` across ${vesselCount} vessels` : ", including every later shift"}. Recorded transactions stay as they are.`}</div>`;
+  return `${summary}<div class="table-wrap"><table class="impact-table"><thead><tr><th>Shift</th><th class="num">Opening (L)</th><th class="num">Closing (L)</th></tr></thead><tbody>${rows
+    .map((row) => {
+      const opening = Number(row.old_opening) === Number(row.new_opening)
+        ? litres(row.new_opening)
+        : `${litres(row.old_opening)} → <strong>${litres(row.new_opening)}</strong>`;
+      const closing = `${litres(row.old_closing)} → <strong>${litres(row.new_closing)}</strong>${litresDelta(row.old_closing, row.new_closing)}`;
+      return `<tr class="${row.negative ? "row-danger" : ""}"><td>${esc(row.label)} ${row.status === "CLOSED" ? statusPill("CLOSED") : ""}</td><td class="num">${opening}</td><td class="num">${closing}</td></tr>`;
+    })
+    .join("")}</tbody></table></div>`;
+}
+
+// Preview a balance-changing correction (dry run), show its effect on this
+// and later shifts, and only send it for real once the admin confirms.
+// Returns the API result, or null when cancelled or blocked.
+async function confirmWithImpact({ title, url, method = "POST", body, intro = "", changes = [], reason = "", confirmLabel = "Save correction", danger = false }) {
+  const separator = url.includes("?") ? "&" : "?";
+  const preview = await api(`${url}${separator}dry_run=true`, { method, body: JSON.stringify(body) });
+  const details = `${intro ? `<p>${esc(intro)}</p>` : ""}${diffTableHtml(changes)}${reason ? `<p class="mt8"><span class="muted">Reason:</span> ${esc(reason)}</p>` : ""}`;
+  if (preview.error) {
+    await openDialog({
+      title,
+      html: `${details}<div class="note note-err mt8">${esc(preview.error)}</div>`,
+      confirmLabel: "Close",
+      cancelLabel: "",
+      wide: true,
+    });
+    return null;
+  }
+  const ok = await openDialog({
+    title,
+    html: `${details}<div class="mt12"><strong>Effect on fuel balances</strong></div>${impactTableHtml(preview)}`,
+    confirmLabel,
+    danger,
+    wide: true,
+    confirmDisabled: preview.blocked,
+  });
+  if (!ok) return null;
+  return api(url, { method, body: JSON.stringify(body) });
+}
+
 // Returns the entered string, or null when cancelled (mirrors prompt()).
 async function uiPrompt(label, defaultValue = "", { title = "Enter a value", required = false, type = "text", confirmLabel = "OK", help = "" } = {}) {
   const result = await openDialog({
@@ -1882,32 +1952,60 @@ async function createFuelIssue() {
   } catch (error) { message(error.message, "error"); }
 }
 
+let fuelIssueRows = [];
+
 async function reviewFuelIssue(id, decision) {
   try {
-    if (decision === "approve" && !await uiConfirm("Approve this issue? If the source shift has later shifts, their opening and closing balances will be recalculated from this issue onward. Recorded transactions will stay unchanged, and approval will be blocked if a later shift would go below zero.")) return;
-    const remark = await uiPrompt(decision === "approve" ? "Admin remark (optional):" : "Reason for rejection:");
-    if (remark === null) return;
-    if (decision === "reject" && !remark.trim()) throw Error("A rejection reason is required.");
-    await api(`/api/issues/${id}/${decision}`, {
-      method: "POST",
-      body: JSON.stringify({ admin_remark: remark.trim() || null, reconcile_downstream: decision === "approve" }),
-    });
-    message(decision === "approve"
-      ? "Issue approved; downstream shifts reconciled where needed."
-      : "Issue rejected.", "success");
+    const issue = fuelIssueRows.find((row) => row.id === id);
+    const summary = issue
+      ? `${litres(issue.quantity)} L from ${chartVesselName(issue.vessel_id)} to ${issue.receiving_vessel}.`
+      : `Fuel issue #${id}.`;
+    if (decision === "reject") {
+      const form = await openDialog({
+        title: "Reject fuel issue",
+        message: `${summary}\nRejected issues do not change any fuel balance.`,
+        fields: [{ name: "remark", label: "Reason for rejection", type: "textarea", required: true, rows: 2 }],
+        confirmLabel: "Reject issue",
+        danger: true,
+      });
+      if (!form) return;
+      await api(`/api/issues/${id}/reject`, {
+        method: "POST",
+        body: JSON.stringify({ admin_remark: form.remark.trim() }),
+      });
+      message("Fuel issue rejected.", "success");
+    } else {
+      const form = await openDialog({
+        title: "Approve fuel issue",
+        message: `${summary}\nApproving deducts this quantity from the source shift.`,
+        fields: [{ name: "remark", label: "Admin remark", type: "textarea", rows: 2 }],
+        confirmLabel: "Preview effect",
+      });
+      if (!form) return;
+      const approved = await confirmWithImpact({
+        title: "Approve fuel issue",
+        url: `/api/issues/${id}/approve`,
+        body: { admin_remark: form.remark.trim() || null, reconcile_downstream: true },
+        intro: summary,
+        confirmLabel: "Approve issue",
+      });
+      if (!approved) return;
+      message("Fuel issue approved and balances recalculated.", "success");
+    }
     await loadFuelIssues();
   } catch (error) { message(error.message, "error"); }
 }
 
 async function loadFuelIssues() {
   const rows = await api("/api/issues");
-  table("fuelIssueList", ["ID", "Source", "Shift", "Receiving vessel", "Quantity (L)", "Notes", "Status", "Admin remark", "Actions"], rows.map((row) => [
-    row.id, esc(chartVesselName(row.vessel_id)), row.shift_id,
+  fuelIssueRows = rows;
+  table("fuelIssueList", ["#", "Source vessel", "Shift", "Receiving vessel", "Quantity (L)", "Notes", "Status", "Admin remark", ""], rows.map((row) => [
+    `<span class="mono">${row.id}</span>`, esc(chartVesselName(row.vessel_id)), `<span class="mono">#${row.shift_id}</span>`,
     esc(row.receiving_vessel), litres(row.quantity), esc(row.notes || "—"),
-    esc(row.status), esc(row.admin_remark || "—"),
-    row.status === "PENDING" && me?.role === "ADMIN"
-      ? `<button class="btn btn-sm" onclick="reviewFuelIssue(${row.id},'approve')">Approve &amp; Reconcile</button> <button class="btn btn-sm" onclick="reviewFuelIssue(${row.id},'reject')">Reject</button>`
-      : "—",
+    statusPill(row.status), esc(row.admin_remark || "—"),
+    row.status === "PENDING" && isAdmin()
+      ? `<button class="btn btn-sm btn-success" onclick="reviewFuelIssue(${row.id},'approve')">Approve</button> <button class="btn btn-sm btn-danger" onclick="reviewFuelIssue(${row.id},'reject')">Reject</button>`
+      : "",
   ]));
 }
 async function saveProduction() {
@@ -6448,29 +6546,34 @@ async function saveAdminEngineEvent() {
       const newEquipment = equipment.find(
         (item) => Number(item.id) === equipmentId,
       )?.name || `Equipment #${equipmentId}`;
-      if (!await uiConfirm(
-        `Correct engine event #${oldEvent.id}?\n` +
-        `Equipment: ${oldEquipment} → ${newEquipment}\n` +
-        `Start: ${formatDateTime(oldEvent.start_time)} → ${formatDateTime(start.toISOString())}\n` +
-        `Stop: ${formatDateTime(oldEvent.stop_time)} → ${formatDateTime(stop.toISOString())}\n` +
-        `Consumption: ${oldEvent.consumption} L → ${consumption} L\n` +
-        `Remarks: ${oldEvent.remarks || "—"} → ${$("adminEngineRemarks").value.trim() || "—"}\n\n` +
-        `Reason: ${reason}\n\n` +
-        `If later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the correction will be blocked if a later shift would become negative.`,
-      )) return;
       payload.reason = reason;
-      await api(
-        `/api/engine/shift/${adminSelectedShift.id}/events/${adminEditingEngineEventId}`,
-        { method: "PUT", body: JSON.stringify(payload) },
-      );
+      const saved = await confirmWithImpact({
+        title: "Correct engine event",
+        url: `/api/engine/shift/${adminSelectedShift.id}/events/${adminEditingEngineEventId}`,
+        method: "PUT",
+        body: payload,
+        changes: [
+          ["Equipment", oldEquipment, newEquipment],
+          ["Start", formatDateTime(oldEvent.start_time), formatDateTime(start.toISOString())],
+          ["Stop", formatDateTime(oldEvent.stop_time), formatDateTime(stop.toISOString())],
+          ["Consumption", `${litres(oldEvent.consumption)} L`, `${litres(consumption)} L`],
+          ["Remarks", oldEvent.remarks || "—", $("adminEngineRemarks").value.trim() || "—"],
+        ],
+        reason,
+      });
+      if (!saved) return;
       successMessage = "Engine event correction saved.";
     } else {
-      if (!await uiConfirm("Add this engine event? If later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the event will be blocked if a later shift would become negative.")) return;
       payload.shift_id = adminSelectedShift.id;
-      await api(`/api/engine/shift/${adminSelectedShift.id}/events`, {
-        method: "POST",
-        body: JSON.stringify(payload),
+      const equipmentName = equipment.find((item) => Number(item.id) === equipmentId)?.name || `Equipment #${equipmentId}`;
+      const saved = await confirmWithImpact({
+        title: "Add engine event",
+        url: `/api/engine/shift/${adminSelectedShift.id}/events`,
+        body: payload,
+        intro: `${equipmentName}: ${formatDateTime(start.toISOString())} to ${formatDateTime(stop.toISOString())}, ${litres(consumption)} L.`,
+        confirmLabel: "Add event",
       });
+      if (!saved) return;
       successMessage = "Engine event added.";
     }
 
@@ -6491,15 +6594,26 @@ async function deleteAdminEngineEvent(eventId) {
     const event = adminEngineEvents.find((item) => item.id === eventId);
     if (!event) throw Error("Engine event not found in the selected shift.");
 
-    const reason = await uiPrompt(`Correction reason for deleting engine event #${event.id}:`);
-    if (reason === null) return;
-    if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!await uiConfirm(`Delete engine event #${event.id}?\n\nReason: ${reason.trim()}\n\nIf later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the deletion will be blocked if a later shift would become negative.`)) return;
-
-    await api(`/api/engine/shift/${adminSelectedShift.id}/events/${event.id}`, {
-      method: "DELETE",
-      body: JSON.stringify({ reason: reason.trim(), reconcile_downstream: true }),
+    const equipmentName = equipment.find((item) => Number(item.id) === Number(event.equipment_id))?.name || `Equipment #${event.equipment_id}`;
+    const form = await openDialog({
+      title: "Delete engine event",
+      message: `${equipmentName}: ${formatDateTime(event.start_time)} to ${formatDateTime(event.stop_time)}, ${litres(event.consumption)} L.`,
+      fields: [{ name: "reason", label: "Reason for deleting", type: "textarea", required: true, rows: 2 }],
+      confirmLabel: "Continue",
     });
+    if (!form) return;
+    const reason = form.reason.trim();
+    const deleted = await confirmWithImpact({
+      title: "Delete engine event",
+      url: `/api/engine/shift/${adminSelectedShift.id}/events/${event.id}`,
+      method: "DELETE",
+      body: { reason, reconcile_downstream: true },
+      intro: `${equipmentName}: ${litres(event.consumption)} L will be removed from this shift.`,
+      reason,
+      confirmLabel: "Delete event",
+      danger: true,
+    });
+    if (!deleted) return;
     await viewAdminShift(adminSelectedShift.id);
     message("Engine event deleted.", "success");
   } catch (e) {
@@ -6560,11 +6674,15 @@ async function correctAdminOpeningFuel() {
     }
     if (!reason) throw Error("Enter a correction reason.");
     const shift = adminSelectedShift;
-    if (!await uiConfirm(`Correct opening fuel for Shift #${shift.id}?\n${shift.opening_fuel} L → ${openingFuel} L\n\nOpening and closing balances for every later shift will be recalculated. Recorded transactions will remain unchanged. The correction will be rejected if any closing balance becomes negative.\n\nReason: ${reason}`)) return;
-    await api(`/api/fuel/admin/shift/${shift.id}/opening`, {
+    const saved = await confirmWithImpact({
+      title: "Correct opening fuel",
+      url: `/api/fuel/admin/shift/${shift.id}/opening`,
       method: "PATCH",
-      body: JSON.stringify({ opening_fuel: openingFuel, reason }),
+      body: { opening_fuel: openingFuel, reason },
+      changes: [["Opening fuel", `${litres(shift.opening_fuel)} L`, `${litres(openingFuel)} L`]],
+      reason,
     });
+    if (!saved) return;
     await viewAdminShift(shift.id, true);
     message("Opening fuel corrected and downstream shift balances reconciled.", "success");
   } catch (e) {
@@ -6752,61 +6870,51 @@ async function correctAdminReceipt(transactionId) {
       throw Error("Only a standalone receipt for the selected shift can be corrected.");
     }
 
-    const quantityText = await uiPrompt("Corrected receipt quantity (L):", transaction.quantity);
-    if (quantityText === null) return;
-    const quantity = Number(quantityText);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      throw Error("Receipt quantity must be greater than zero.");
-    }
-    const sourceVesselText = await uiPrompt(
-      "Source vessel ID (leave blank for a manual source):",
-      transaction.source_vessel_id ?? "",
+    const sourceOptions = [["", "Other / manual source"]].concat(
+      vessels
+        .filter((v) => v.type === "Tanker" || Number(v.id) === Number(transaction.source_vessel_id))
+        .filter((v) => Number(v.id) !== Number(adminSelectedShift.vessel_id))
+        .map((v) => [String(v.id), v.name]),
     );
-    if (sourceVesselText === null) return;
-    const sourceVesselId = sourceVesselText.trim() === "" ? null : Number(sourceVesselText);
-    if (sourceVesselId !== null && (!Number.isInteger(sourceVesselId) || sourceVesselId <= 0)) {
-      throw Error("Source vessel ID must be a positive integer.");
-    }
-    const fuelSource = await uiPrompt("Fuel source name:", transaction.fuel_source || "");
-    if (fuelSource === null) return;
-    const remarks = await uiPrompt("Receipt remarks:", transaction.remarks || "");
-    if (remarks === null) return;
-    const reason = await uiPrompt("Correction reason:");
-    if (reason === null) return;
-    if (!reason.trim()) throw Error("Enter a correction reason.");
-
-    const oldSource = transaction.source_vessel_id
-      ? `Vessel #${transaction.source_vessel_id}`
-      : transaction.fuel_source || "Manual source";
-    const newSource = sourceVesselId
-      ? `Vessel #${sourceVesselId}`
-      : fuelSource.trim() || "Manual source";
-    if (
-      !await uiConfirm(
-        `Correct receipt #${transaction.id}?\n` +
-        `Quantity: ${transaction.quantity} L → ${quantity} L\n` +
-        `Source: ${oldSource} → ${newSource}\n` +
-        `Remarks: ${transaction.remarks || "—"} → ${remarks.trim() || "—"}\n\n` +
-        `Reason: ${reason.trim()}\n\n` +
-        `If later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the correction will be blocked if a later shift would become negative.`,
-      )
-    ) {
-      return;
-    }
-
-    await api(`/api/fuel/admin/receipts/${transaction.id}/correct`, {
-      method: "POST",
-      body: JSON.stringify({
-        quantity,
-        source_vessel_id: sourceVesselId,
-        fuel_source: fuelSource.trim() || null,
-        remarks: remarks.trim() || null,
-        reason: reason.trim(),
-        reconcile_downstream: true,
-      }),
+    const form = await openDialog({
+      title: "Correct fuel receipt",
+      fields: [
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", required: true, value: transaction.quantity,
+          validate: (value) => (value <= 0 ? "Quantity must be greater than zero." : "") },
+        { name: "source", label: "Received from", type: "select", options: sourceOptions, value: transaction.source_vessel_id ?? "" },
+        { name: "fuelSource", label: "Source name (for a manual source)", value: transaction.fuel_source || "",
+          validate: (value, values) => (!values.source && !value.trim() ? "Enter where the fuel came from." : "") },
+        { name: "remarks", label: "Remarks", value: transaction.remarks || "" },
+        { name: "reason", label: "Reason for the correction", type: "textarea", required: true, rows: 2 },
+      ],
+      confirmLabel: "Preview correction",
     });
+    if (!form) return;
+    const sourceVesselId = form.source ? Number(form.source) : null;
+    const oldSource = transaction.source_vessel_id ? vesselNameById(transaction.source_vessel_id) : transaction.fuel_source || "Manual source";
+    const newSource = sourceVesselId ? vesselNameById(sourceVesselId) : form.fuelSource.trim() || "Manual source";
+
+    const saved = await confirmWithImpact({
+      title: "Correct fuel receipt",
+      url: `/api/fuel/admin/receipts/${transaction.id}/correct`,
+      body: {
+        quantity: form.quantity,
+        source_vessel_id: sourceVesselId,
+        fuel_source: sourceVesselId ? null : form.fuelSource.trim() || null,
+        remarks: form.remarks.trim() || null,
+        reason: form.reason.trim(),
+        reconcile_downstream: true,
+      },
+      changes: [
+        ["Quantity", `${litres(transaction.quantity)} L`, `${litres(form.quantity)} L`],
+        ["Received from", oldSource, newSource],
+        ["Remarks", transaction.remarks || "—", form.remarks.trim() || "—"],
+      ],
+      reason: form.reason.trim(),
+    });
+    if (!saved) return;
     await viewAdminShift(adminSelectedShift.id, true);
-    message("Receipt corrected; downstream shifts reconciled where needed.", "success");
+    message("Receipt corrected and balances recalculated.", "success");
   } catch (e) {
     message(e.message, "error");
   }
@@ -6819,27 +6927,31 @@ async function correctAdminAdjustment(transactionId) {
     }
     const transaction = adminFuelTransactions.find((item) => item.id === transactionId);
     if (!transaction) throw Error("Adjustment transaction not found.");
-    const quantity = await uiPrompt("Corrected adjustment quantity:", transaction.quantity);
-    if (quantity === null) return;
-    const parsedQuantity = Number(quantity);
-    if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0) {
-      throw Error("Quantity must be greater than zero.");
-    }
-    const direction = await uiPrompt("Corrected direction (IN or OUT):", transaction.adjustment_direction || "IN");
-    if (direction === null) return;
-    const normalizedDirection = direction.trim().toUpperCase();
-    if (!["IN", "OUT"].includes(normalizedDirection)) throw Error("Direction must be IN or OUT.");
-    const reason = await uiPrompt("Correction reason:");
-    if (reason === null) return;
-    if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!await uiConfirm(`Correct adjustment #${transaction.id}?\n${transaction.adjustment_direction} ${transaction.quantity} L → ${normalizedDirection} ${parsedQuantity} L\n\nReason: ${reason.trim()}\n\nIf later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the correction will be blocked if a later shift would become negative.`)) return;
-
-    await api(`/api/fuel/admin/adjustments/${transaction.id}/correct`, {
-      method: "POST",
-      body: JSON.stringify({ quantity: parsedQuantity, direction: normalizedDirection, reason: reason.trim(), reconcile_downstream: true }),
+    const form = await openDialog({
+      title: "Correct adjustment",
+      fields: [
+        { name: "direction", label: "Direction", type: "select", value: transaction.adjustment_direction || "IN",
+          options: [["IN", "Add fuel (IN)"], ["OUT", "Remove fuel (OUT)"]] },
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", required: true, value: transaction.quantity,
+          validate: (value) => (value <= 0 ? "Quantity must be greater than zero." : "") },
+        { name: "reason", label: "Reason for the correction", type: "textarea", required: true, rows: 2 },
+      ],
+      confirmLabel: "Preview correction",
     });
+    if (!form) return;
+    const directionLabel = (d) => (d === "OUT" ? "Remove" : "Add");
+    const saved = await confirmWithImpact({
+      title: "Correct adjustment",
+      url: `/api/fuel/admin/adjustments/${transaction.id}/correct`,
+      body: { quantity: form.quantity, direction: form.direction, reason: form.reason.trim(), reconcile_downstream: true },
+      changes: [
+        ["Adjustment", `${directionLabel(transaction.adjustment_direction)} ${litres(transaction.quantity)} L`, `${directionLabel(form.direction)} ${litres(form.quantity)} L`],
+      ],
+      reason: form.reason.trim(),
+    });
+    if (!saved) return;
     await viewAdminShift(adminSelectedShift.id);
-    message("Adjustment corrected; downstream shifts reconciled where needed.", "success");
+    message("Adjustment corrected and balances recalculated.", "success");
   } catch (e) {
     message(e.message, "error");
   }
@@ -6852,44 +6964,48 @@ async function correctAdminTransfer(transferId) {
     }
     const transfer = adminTransfers.find((item) => item.id === transferId);
     if (!transfer) throw Error("Transfer not found for this shift.");
-    const initiatedText = await uiPrompt("Corrected initiated quantity (L):", transfer.initiated_quantity);
-    if (initiatedText === null) return;
-    const initiated = Number(initiatedText);
-    if (!Number.isFinite(initiated) || initiated <= 0) throw Error("Initiated quantity must be greater than zero.");
-
-    let received = null;
-    if (transfer.status !== "INITIATED") {
-      const receivedText = await uiPrompt("Corrected received quantity (L):", transfer.received_quantity);
-      if (receivedText === null) return;
-      received = Number(receivedText);
-      if (!Number.isFinite(received) || received < 0) throw Error("Received quantity cannot be negative.");
+    const hasReceipt = transfer.status !== "INITIATED";
+    const fields = [
+      { name: "initiated", label: "Quantity sent (L)", type: "number", min: 0, step: "0.001", required: true, value: transfer.initiated_quantity,
+        validate: (value) => (value <= 0 ? "Quantity must be greater than zero." : "") },
+    ];
+    if (hasReceipt) {
+      fields.push({ name: "received", label: "Quantity received (L)", type: "number", min: 0, step: "0.001", required: true, value: transfer.received_quantity,
+        validate: (value, values) => (value < 0 ? "Cannot be negative." : value > values.initiated ? "Received cannot be more than sent." : "") });
     }
-    const notes = await uiPrompt("Transfer notes:", transfer.notes || "");
-    if (notes === null) return;
-    const reason = await uiPrompt("Correction reason:");
-    if (reason === null) return;
-    if (!reason.trim()) throw Error("Enter a correction reason.");
-    const oldQuantities = `${transfer.initiated_quantity} / ${transfer.received_quantity ?? "—"}`;
-    const newQuantities = `${initiated} / ${received ?? "—"}`;
-    if (oldQuantities === newQuantities && notes === (transfer.notes || "")) {
-      throw Error("No transfer values changed.");
-    }
-    if (!await uiConfirm(
-      `Correct transfer #${transfer.id}?\n` +
-      `Initiated / received: ${oldQuantities} → ${newQuantities}\n` +
-      `Notes: ${transfer.notes || "—"} → ${notes.trim() || "—"}\n\n` +
-      `Reason: ${reason.trim()}\n\n` +
-      `If this approved transfer changes fuel, later shifts for the affected vessels will be recalculated. Recorded transactions remain unchanged; the correction will be blocked if a later shift would become negative.`,
-    )) return;
-
-    const payload = { initiated_quantity: initiated, notes, reason: reason.trim(), reconcile_downstream: true };
-    if (received !== null) payload.received_quantity = received;
-    await api(`/api/transfers/admin/${transfer.id}/correct`, {
-      method: "POST",
-      body: JSON.stringify(payload),
+    fields.push(
+      { name: "notes", label: "Notes", value: transfer.notes || "" },
+      { name: "reason", label: "Reason for the correction", type: "textarea", required: true, rows: 2 },
+    );
+    const form = await openDialog({
+      title: `Correct transfer #${transfer.id}`,
+      message: `${vesselNameById(transfer.from_vessel_id)} → ${vesselNameById(transfer.to_vessel_id)} · ${statusLabel(transfer.status)}`,
+      fields,
+      confirmLabel: "Preview correction",
     });
+    if (!form) return;
+    const unchanged =
+      Number(form.initiated) === Number(transfer.initiated_quantity) &&
+      (!hasReceipt || Number(form.received) === Number(transfer.received_quantity)) &&
+      form.notes.trim() === (transfer.notes || "").trim();
+    if (unchanged) throw Error("Nothing was changed.");
+
+    const payload = { initiated_quantity: form.initiated, notes: form.notes, reason: form.reason.trim(), reconcile_downstream: true };
+    if (hasReceipt) payload.received_quantity = form.received;
+    const saved = await confirmWithImpact({
+      title: `Correct transfer #${transfer.id}`,
+      url: `/api/transfers/admin/${transfer.id}/correct`,
+      body: payload,
+      changes: [
+        ["Sent", `${litres(transfer.initiated_quantity)} L`, `${litres(form.initiated)} L`],
+        ...(hasReceipt ? [["Received", `${litres(transfer.received_quantity)} L`, `${litres(form.received)} L`]] : []),
+        ["Notes", transfer.notes || "—", form.notes.trim() || "—"],
+      ],
+      reason: form.reason.trim(),
+    });
+    if (!saved) return;
     await viewAdminShift(adminSelectedShift.id);
-    message("Transfer corrected; downstream shifts reconciled where needed.", "success");
+    message("Transfer corrected and balances recalculated.", "success");
   } catch (e) {
     message(e.message, "error");
   }

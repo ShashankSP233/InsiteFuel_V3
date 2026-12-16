@@ -73,7 +73,7 @@ class IssueService:
             )
             if subsequent_shifts and not reconcile_downstream:
                 raise ValueError(
-                    "This event would change fuel available to subsequent shifts; downstream reconciliation is required first."
+                    FuelService.later_shift_error(db, shift, "Approving this fuel issue")
                 )
             balance = FuelService.calculate_shift_balance(db, shift.id)
             quantity = Decimal(str(issue.quantity))

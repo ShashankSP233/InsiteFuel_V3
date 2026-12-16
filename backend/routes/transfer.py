@@ -35,6 +35,7 @@ from backend.services.transfer_attachment_service import (
 )
 
 from backend.services.transfer_service import TransferService
+from backend.services.impact_service import preview_response
 
 
 router = APIRouter(
@@ -579,6 +580,7 @@ def correct_approved_transfer(
 def admin_correct_transfer(
     transfer_id: int,
     data: AdminTransferCorrection,
+    dry_run: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
@@ -593,7 +595,7 @@ def admin_correct_transfer(
             detail="At least one correction field must be provided.",
         )
 
-    try:
+    def action():
         transfer = db.get(FuelTransfer, transfer_id)
         if transfer is None:
             raise ValueError("Transfer not found.")
@@ -617,7 +619,7 @@ def admin_correct_transfer(
                 raise ValueError(
                     "An INITIATED transfer cannot be corrected with a received quantity."
                 )
-            corrected = TransferService.correct_transfer_before_approval(
+            return TransferService.correct_transfer_before_approval(
                 db=db,
                 transfer_id=transfer_id,
                 corrected_by_user_id=current_user.id,
@@ -629,7 +631,7 @@ def admin_correct_transfer(
             TransferStatus.RECEIVING_CONFIRMED.value,
             TransferStatus.MANAGER_REVIEW.value,
         }:
-            corrected = TransferService.correct_transfer_before_approval(
+            return TransferService.correct_transfer_before_approval(
                 db=db,
                 transfer_id=transfer_id,
                 corrected_by_user_id=current_user.id,
@@ -649,7 +651,7 @@ def admin_correct_transfer(
                 raise ValueError(
                     "Approved-transfer correction requires a quantity change."
                 )
-            corrected = TransferService.correct_approved_transfer(
+            return TransferService.correct_approved_transfer(
                 db=db,
                 transfer_id=transfer_id,
                 corrected_by_user_id=current_user.id,
@@ -657,13 +659,17 @@ def admin_correct_transfer(
                 received_quantity=data.received_quantity,
                 notes=data.notes,
                 correction_reason=data.reason.strip(),
-                reconcile_downstream=data.reconcile_downstream,
+                reconcile_downstream=data.reconcile_downstream or dry_run,
             )
         else:
             raise ValueError(
                 f"Transfer in status '{transfer.status}' cannot be corrected."
             )
 
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        corrected = action()
         db.commit()
         db.refresh(corrected)
         return corrected

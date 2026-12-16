@@ -903,8 +903,10 @@ class TransferService:
         destination_has_later = FuelService.has_later_shift(db, to_shift)
         if (source_changed and source_has_later or destination_changed and destination_has_later) and not reconcile_downstream:
             raise ValueError(
-                "This correction would change fuel available to subsequent shifts; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(
+                    db, from_shift if source_changed and source_has_later else to_shift,
+                    "This transfer correction",
+                )
             )
 
         old_source_transaction = (

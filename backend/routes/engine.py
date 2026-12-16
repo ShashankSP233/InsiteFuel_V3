@@ -11,6 +11,7 @@ from backend.schemas.engine import (
     EngineEventResponse,
 )
 from backend.services.engine_service import EngineService
+from backend.services.impact_service import preview_response
 
 
 router = APIRouter(
@@ -64,6 +65,7 @@ def create_engine_event(
 def admin_create_engine_event(
     shift_id: int,
     data: EngineEventCreate,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
@@ -72,8 +74,9 @@ def admin_create_engine_event(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Request shift_id does not match the selected shift.",
         )
-    try:
-        event = EngineService.create_engine_event(
+
+    def action():
+        return EngineService.create_engine_event(
             db=db,
             equipment_id=data.equipment_id,
             shift_id=shift_id,
@@ -83,8 +86,13 @@ def admin_create_engine_event(
             created_by_user_id=current_user.id,
             consumption=data.consumption,
             remarks=data.remarks,
-            reconcile_downstream=data.reconcile_downstream,
+            reconcile_downstream=data.reconcile_downstream or dry_run,
         )
+
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        event = action()
         db.commit()
         db.refresh(event)
         return event
@@ -104,11 +112,12 @@ def admin_update_engine_event(
     shift_id: int,
     event_id: int,
     data: EngineEventAdminUpdate,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        event = EngineService.update_engine_event(
+    def action():
+        return EngineService.update_engine_event(
             db=db,
             event_id=event_id,
             shift_id=shift_id,
@@ -120,8 +129,13 @@ def admin_update_engine_event(
             remarks=data.remarks,
             corrected_by_user_id=current_user.id,
             reason=data.reason,
-            reconcile_downstream=data.reconcile_downstream,
+            reconcile_downstream=data.reconcile_downstream or dry_run,
         )
+
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        event = action()
         db.commit()
         db.refresh(event)
         return event
@@ -141,18 +155,24 @@ def admin_delete_engine_event(
     shift_id: int,
     event_id: int,
     data: EngineEventDeleteRequest,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
+    def action():
         EngineService.delete_engine_event(
             db=db,
             event_id=event_id,
             shift_id=shift_id,
             deleted_by_user_id=current_user.id,
             reason=data.reason,
-            reconcile_downstream=data.reconcile_downstream,
+            reconcile_downstream=data.reconcile_downstream or dry_run,
         )
+
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        action()
         db.commit()
         return {"deleted": True, "event_id": event_id}
     except ValueError as exc:

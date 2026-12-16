@@ -15,6 +15,7 @@ from backend.models.vessel import Vessel
 from backend.models.user import User, UserRole
 from backend.schemas.issue import FuelIssueCreate, FuelIssueResponse, FuelIssueReview
 from backend.services.issue_service import IssueService
+from backend.services.impact_service import preview_response
 
 router = APIRouter(prefix="/api/issues", tags=["Fuel issues"])
 
@@ -120,12 +121,18 @@ def list_issues(db: Session = Depends(get_db), current_user: User = Depends(get_
 
 
 @router.post("/{issue_id}/approve", response_model=FuelIssueResponse)
-def approve_issue(issue_id: int, data: FuelIssueReview, db: Session = Depends(get_db),
+def approve_issue(issue_id: int, data: FuelIssueReview, dry_run: bool = False,
+                  db: Session = Depends(get_db),
                   current_user: User = Depends(require_roles(UserRole.ADMIN))):
+    def action():
+        return IssueService.review(db, issue_id=issue_id, approved=True,
+                                   reviewer_id=current_user.id, remark=data.admin_remark,
+                                   reconcile_downstream=data.reconcile_downstream or dry_run)
+
+    if dry_run:
+        return preview_response(db, action)
     try:
-        issue = IssueService.review(db, issue_id=issue_id, approved=True,
-                                    reviewer_id=current_user.id, remark=data.admin_remark,
-                                    reconcile_downstream=data.reconcile_downstream)
+        issue = action()
         db.commit()
         db.refresh(issue)
         return issue

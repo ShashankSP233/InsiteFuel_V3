@@ -28,6 +28,7 @@ from backend.schemas.fuel import (
     ShiftResponse,
 )
 from backend.services.fuel_service import FuelService
+from backend.services.impact_service import preview_response
 
 
 router = APIRouter(
@@ -60,7 +61,7 @@ def get_shift(
             detail="Shift not found.",
         )
 
-    return shift
+    return FuelService.annotate_later_shift(db, shift)
 
 
 @router.get("/latest-shifts")
@@ -459,17 +460,23 @@ def admin_update_shift_operational_data(
 def admin_correct_opening(
     shift_id: int,
     payload: OpeningFuelCorrection,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        shift = FuelService.correct_admin_opening_fuel(
+    def action():
+        return FuelService.correct_admin_opening_fuel(
             db=db,
             shift_id=shift_id,
             new_opening_fuel=payload.opening_fuel,
             corrected_by_user_id=current_user.id,
             reason=payload.reason,
         )
+
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        shift = action()
         db.commit()
         db.refresh(shift)
         return shift
@@ -521,10 +528,11 @@ def correct_opening(
 def admin_correct_adjustment(
     transaction_id: int,
     payload: AdminAdjustmentCorrection,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
+    def action():
         transaction = db.get(FuelTransaction, transaction_id)
         if transaction is None:
             raise ValueError("Adjustment transaction not found.")
@@ -534,15 +542,20 @@ def admin_correct_adjustment(
         if shift.status != "OPEN":
             raise ValueError("Adjustments can only be corrected on an OPEN shift.")
 
-        corrected = FuelService.correct_adjustment(
+        return FuelService.correct_adjustment(
             db=db,
             adjustment_id=transaction_id,
             new_quantity=payload.quantity,
             new_direction=AdjustmentDirection(payload.direction),
             corrected_by_user_id=current_user.id,
             correction_remarks=payload.reason,
-            reconcile_downstream=payload.reconcile_downstream,
+            reconcile_downstream=payload.reconcile_downstream or dry_run,
         )
+
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        corrected = action()
         db.commit()
         db.refresh(corrected)
         return corrected
@@ -561,11 +574,12 @@ def admin_correct_adjustment(
 def admin_correct_receipt(
     transaction_id: int,
     payload: AdminReceiptCorrection,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        transaction = FuelService.correct_admin_receipt(
+    def action():
+        return FuelService.correct_admin_receipt(
             db=db,
             transaction_id=transaction_id,
             quantity=payload.quantity,
@@ -574,8 +588,13 @@ def admin_correct_receipt(
             remarks=payload.remarks,
             corrected_by_user_id=current_user.id,
             reason=payload.reason,
-            reconcile_downstream=payload.reconcile_downstream,
+            reconcile_downstream=payload.reconcile_downstream or dry_run,
         )
+
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        transaction = action()
         db.commit()
         db.refresh(transaction)
         return transaction
@@ -607,7 +626,7 @@ def open_shift(
         db.commit()
         db.refresh(shift)
 
-        return shift
+        return FuelService.annotate_later_shift(db, shift)
 
     except ValueError as exc:
         db.rollback()
@@ -691,7 +710,7 @@ def get_shift_report(
         ]
 
         return ShiftReportResponse(
-            shift=shift,
+            shift=FuelService.annotate_later_shift(db, shift),
             balance=ShiftBalanceResponse(
                 shift_id=shift.id,
                 vessel_id=shift.vessel_id,

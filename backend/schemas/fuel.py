@@ -98,6 +98,9 @@ class ShiftResponse(BaseModel):
     status: str
     created_at: datetime
     closed_at: datetime | None
+    # Set by FuelService.annotate_later_shift on single-shift responses.
+    has_later_shift: bool = False
+    next_shift_label: str | None = None
 
 
 class ShiftBalanceResponse(BaseModel):

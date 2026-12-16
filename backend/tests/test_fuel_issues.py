@@ -125,7 +125,7 @@ class FuelIssueTests(unittest.TestCase):
         )
         FuelService.reopen_shift(self.db, self.shift.id, 1, "Approve prior issue")
 
-        with self.assertRaisesRegex(ValueError, "downstream reconciliation is required first"):
+        with self.assertRaisesRegex(ValueError, "subsequent shifts"):
             IssueService.review(self.db, issue_id=issue.id, approved=True, reviewer_id=2)
         IssueService.review(self.db, issue_id=issue.id, approved=True, reviewer_id=2,
                             reconcile_downstream=True)

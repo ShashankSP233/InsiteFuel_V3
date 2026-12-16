@@ -116,6 +116,66 @@ class FuelService:
         )
 
     @staticmethod
+    def next_shift(db: Session, shift: Shift) -> Shift | None:
+        """The vessel's shift immediately after ``shift``, if any."""
+        later = [Shift.shift_date > shift.shift_date]
+        if FuelService._shift_rank(getattr(shift, "shift_name", None)) == 0:
+            later.append(
+                and_(
+                    Shift.shift_date == shift.shift_date,
+                    Shift.shift_name == "EVENING",
+                )
+            )
+        return db.scalar(
+            select(Shift)
+            .where(Shift.vessel_id == shift.vessel_id, or_(*later))
+            .order_by(
+                Shift.shift_date.asc(),
+                case((Shift.shift_name == "EVENING", 1), else_=0).asc(),
+                Shift.id.asc(),
+            )
+            .limit(1)
+        )
+
+    @staticmethod
+    def shift_label(db: Session, shift) -> str:
+        """Readable shift name, e.g. ``DV-12 · 16 Dec 2026 · Morning``."""
+        try:
+            vessel = db.get(Vessel, shift.vessel_id)
+            vessel_name = getattr(vessel, "name", None)
+            if not isinstance(vessel_name, str):
+                vessel_name = f"Vessel #{shift.vessel_id}"
+            shift_date = shift.shift_date.strftime("%d %b %Y")
+            shift_name = str(getattr(shift.shift_name, "value", shift.shift_name)).title()
+            return f"{vessel_name} · {shift_date} · {shift_name}"
+        except Exception:  # labels are cosmetic; never let them break a request
+            return f"Shift #{getattr(shift, 'id', '?')}"
+
+    @staticmethod
+    def annotate_later_shift(db: Session, shift: Shift) -> Shift:
+        """Attach ``has_later_shift`` / ``next_shift_label`` for API responses."""
+        following = FuelService.next_shift(db, shift)
+        shift.has_later_shift = following is not None
+        shift.next_shift_label = (
+            FuelService.shift_label(db, following) if following is not None else None
+        )
+        return shift
+
+    @staticmethod
+    def later_shift_error(db: Session, shift, change: str) -> str:
+        """Plain-language explanation for a change blocked by later shifts."""
+        try:
+            following = FuelService.next_shift(db, shift)
+            next_label = FuelService.shift_label(db, following) if isinstance(following, Shift) else None
+        except Exception:
+            next_label = None
+        detail = f" (next: {next_label})" if next_label else ""
+        return (
+            f"{change} would change the fuel balance of subsequent shifts{detail}. "
+            "Make this change from Shift management, which recalculates later shifts."
+        )
+
+    @staticmethod
     def get_or_create_shift(
         db: Session,
         vessel_id: int,
@@ -484,9 +544,15 @@ class FuelService:
         if source is None:
             raise ValueError("Shift not found.")
 
+        # In a dry run (impact preview) negative balances are reported rather
+        # than raised, so the preview can list every affected shift.
+        dry_run = bool(db.info.get("dry_run"))
         source_balance = FuelService.calculate_shift_balance(db, source.id)
-        if source_balance["closing_fuel"] < 0:
-            raise ValueError("Correction would make the source shift closing balance negative.")
+        if source_balance["closing_fuel"] < 0 and not dry_run:
+            raise ValueError(
+                f"This change would leave {FuelService.shift_label(db, source)} "
+                f"with a closing balance of {source_balance['closing_fuel']:,.0f} L."
+            )
         source.calculated_closing_fuel = source_balance["closing_fuel"]
         later_shifts = sorted(
             (item for item in shifts if FuelService.is_later_shift(item, source)),
@@ -502,9 +568,12 @@ class FuelService:
             )
             later.opening_fuel = Decimal(str(previous.calculated_closing_fuel))
             balance = FuelService.calculate_shift_balance(db, later.id)
-            if balance["closing_fuel"] < 0:
+            if balance["closing_fuel"] < 0 and not dry_run:
                 raise ValueError(
-                    f"Downstream Shift #{later.id} would have negative closing fuel. Reconcile its transactions first."
+                    f"This change would leave {FuelService.shift_label(db, later)} "
+                    f"at {balance['closing_fuel']:,.0f} L (short by "
+                    f"{abs(balance['closing_fuel']):,.0f} L). Correct that shift first, "
+                    "for example its engine events or transfers, then try again."
                 )
             later.calculated_closing_fuel = balance["closing_fuel"]
             change = {
@@ -620,8 +689,7 @@ class FuelService:
             )
         if FuelService.has_later_shift(db, shift) and not allow_downstream_reconciliation:
             raise ValueError(
-                "Fuel transactions cannot be added to a shift while later "
-                "shifts exist; downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "Recording fuel on this shift")
             )
 
         transaction = FuelTransaction(
@@ -786,8 +854,7 @@ class FuelService:
         changed_quantity = Decimal(str(transaction.quantity)) != new_quantity
         if has_later_shift and changed_quantity and not reconcile_downstream:
             raise ValueError(
-                "Receipt quantity cannot be changed while later shifts exist; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "Changing this receipt quantity")
             )
 
         current_balance = FuelService.calculate_shift_balance(db, shift.id)
@@ -1287,8 +1354,10 @@ class FuelService:
         ]
         if subsequent_shifts:
             raise ValueError(
-                "Opening fuel cannot be corrected while later shifts exist; "
-                "downstream reconciliation is required first."
+                "Opening fuel cannot be changed here because later shifts exist "
+                f"(next: {FuelService.shift_label(db, subsequent_shifts[0])}). "
+                "An administrator can correct it from Shift management, which "
+                "recalculates later shifts."
             )
 
         if old_opening_fuel == new_opening_fuel:
@@ -1611,8 +1680,7 @@ class FuelService:
         has_later_shift = FuelService.has_later_shift(db, shift)
         if has_later_shift and not reconcile_downstream:
             raise ValueError(
-                "This correction would change fuel available to subsequent shifts; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "This adjustment correction")
             )
 
         # Reverse the currently effective adjustment.

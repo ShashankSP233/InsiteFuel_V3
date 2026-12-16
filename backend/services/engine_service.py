@@ -69,8 +69,7 @@ class EngineService:
         has_later_shift = FuelService.has_later_shift(db, shift)
         if has_later_shift and not reconcile_downstream:
             raise ValueError(
-                "This event would change fuel available to subsequent shifts; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "Adding this engine event")
             )
 
         # Engine must belong to the same vessel as the shift
@@ -263,8 +262,7 @@ class EngineService:
         has_later_shift = FuelService.has_later_shift(db, shift)
         if changed_fuel and has_later_shift and not reconcile_downstream:
             raise ValueError(
-                "This correction would change fuel available to subsequent shifts; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "This engine event correction")
             )
         old_values = EngineService._event_values(event)
         old_values["fuel_transaction"] = {
@@ -333,8 +331,7 @@ class EngineService:
         has_later_shift = FuelService.has_later_shift(db, shift)
         if has_later_shift and not reconcile_downstream:
             raise ValueError(
-                "This deletion would change fuel available to subsequent shifts; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "Deleting this engine event")
             )
         old_values = EngineService._event_values(event)
         old_values["fuel_transaction"] = {
