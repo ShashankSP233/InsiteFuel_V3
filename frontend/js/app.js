@@ -121,12 +121,29 @@ function canAccessPage(page) {
   return required === "ADMIN" ? isAdmin() : isManager();
 }
 
-async function showPage(page, { load = true } = {}) {
+// The open page is kept in the URL hash (#/transfers) so refresh, the back
+// button and bookmarks work. Only the page is routed, not its filters.
+let currentPage = null;
+
+function pageFromHash(hash = location.hash) {
+  const page = hash.replace(/^#\/?/, "");
+  return PAGES[page] ? page : null;
+}
+
+function setPageHash(page, mode) {
+  if (mode === "none" || location.hash === `#/${page}`) return;
+  history[mode === "replace" ? "replaceState" : "pushState"](null, "", `#/${page}`);
+}
+
+async function showPage(page, { load = true, history: historyMode = "push" } = {}) {
   if (!PAGES[page] || !$(page)) return;
   if (!canAccessPage(page)) {
     message("You don't have access to that page.", "error");
+    if (currentPage) setPageHash(currentPage, "replace");
     return;
   }
+  currentPage = page;
+  setPageHash(page, historyMode);
   document.querySelectorAll(".tabPage").forEach((x) => x.classList.toggle("hidden", x.id !== page));
   document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("active", x.dataset.page === page));
   document.querySelectorAll(".nav-group").forEach((group) =>
@@ -693,7 +710,8 @@ async function init() {
   $("topUserRole").textContent = ROLE_LABELS[me.role] || me.role;
   $("topUserRole").className = `role-badge role-${me.role}`;
   updateOpeningFuelPermission();
-  showPage("shift", { load: false });
+  const requestedPage = pageFromHash();
+  showPage("shift", { load: false, history: "none" });
   await Promise.all([loadMaster(), loadUserNames()]);
   ["shiftDate", "productionDate", "soundingDate", "dashTo", "transferDate", "adminShiftFrom", "adminShiftTo", "shiftArchiveFrom", "shiftArchiveTo"].forEach(
     (id) => ($(id).value = today()),
@@ -722,6 +740,11 @@ async function init() {
   await refreshShiftEquipment();
   updateShiftFormForVessel();
   await refreshTransferShifts();
+  if (requestedPage && requestedPage !== "shift" && canAccessPage(requestedPage)) {
+    await showPage(requestedPage, { history: "replace" });
+  } else {
+    setPageHash("shift", "replace");
+  }
 }
 
 function clearShiftProductionFields() {
@@ -8730,6 +8753,15 @@ $("productionProject").addEventListener("change", () =>
     ),
   ),
 );
+window.addEventListener("hashchange", () => {
+  if (!me || $("appWrap").classList.contains("hidden")) return;
+  const page = pageFromHash();
+  if (!page) {
+    if (currentPage) setPageHash(currentPage, "replace");
+    return;
+  }
+  if (page !== currentPage) showPage(page, { history: "none" });
+});
 window.addEventListener("load", async () => {
   if (token())
     try {
