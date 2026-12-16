@@ -201,5 +201,32 @@ class AuditEntityNameTest(SqliteTestCase):
             self.assertEqual(len(found), 2, name)
 
 
+class SiteProjectTest(SqliteTestCase):
+    def test_site_with_vessels_cannot_move_to_another_project(self):
+        from backend.models.project import Project
+        from backend.models.site import Site
+        from backend.models.vessel import Vessel
+        from backend.services.site_service import update_site
+
+        first, second = Project(name="One", code="P1"), Project(name="Two", code="P2")
+        self.db.add_all([first, second])
+        self.db.flush()
+        site = Site(project_id=first.id, name="Harbour", site_code="H1", is_active=True)
+        self.db.add(site)
+        self.db.flush()
+        vessel = self.db.get(Vessel, self.make_vessel(project_id=first.id))
+        vessel.site_id = site.id
+        self.db.flush()
+
+        with self.assertRaisesRegex(ValueError, "has 1 vessel"):
+            update_site(self.db, site, project_id=second.id)
+        self.assertEqual(site.project_id, first.id)
+
+        vessel.site_id = None
+        self.db.flush()
+        update_site(self.db, site, project_id=second.id)
+        self.assertEqual(site.project_id, second.id)
+
+
 if __name__ == "__main__":
     unittest.main()

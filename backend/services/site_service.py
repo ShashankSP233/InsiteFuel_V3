@@ -1,8 +1,9 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.models.project import Project
 from backend.models.site import Site
+from backend.models.vessel import Vessel
 from backend.services.audit_service import AuditService
 
 
@@ -190,7 +191,17 @@ def update_site(
 
         site.site_code = site_code
 
-    if project_id is not None:
+    if project_id is not None and project_id != site.project_id:
+        # A vessel's project and its site's project must agree, so a site
+        # cannot move to another project while vessels are on it.
+        vessel_count = db.scalar(
+            select(func.count(Vessel.id)).where(Vessel.site_id == site.id)
+        )
+        if vessel_count:
+            raise ValueError(
+                f"Site '{site.name}' has {vessel_count} vessel(s). Move them to another "
+                "site of this project first, then change the site's project."
+            )
         site.project_id = project_id
 
     if is_active is not None:
