@@ -109,12 +109,13 @@ async function openShift() {
     } catch (e) {
       if (e.status !== 404) throw e;
       const label = `${vesselNameById(body.vessel_id)} · ${formatDateOnly(body.shift_date)} · ${statusLabel(body.shift_name)}`;
+      const single = singleShiftDayWanted(body.shift_name);
       const create = await uiConfirm(
-        `${label} has not been started.\nStart it now? Its opening fuel is carried forward from the previous shift.`,
+        `${label} has not been started.\nStart it now? Its opening fuel is carried forward from the previous shift.${single ? SINGLE_SHIFT_NOTE : ""}`,
         { title: "Start this shift?", confirmLabel: "Start shift" },
       );
       if (!create) return;
-      s = await api("/api/fuel/shift/open", { method: "POST", body: JSON.stringify(body) });
+      s = await api("/api/fuel/shift/open", { method: "POST", body: JSON.stringify({ ...body, single_shift_day: single }) });
       message(`Started ${label}.`, "success");
     }
     await showLoadedShift(s);
@@ -134,6 +135,7 @@ async function showLoadedShift(s) {
   updateOpeningFuelPermission();
   updateShiftFormForVessel();
   renderShiftSummary(s);
+  updateSingleShiftDayControl();
 
   await loadShiftReport();
   await loadShiftAttachments();
@@ -175,10 +177,11 @@ async function startNextShift() {
       throw Error(`The next shift (${statusLabel(next.shift_name)}, ${formatDateOnly(next.shift_date)}) is in the future. The latest shift is closed.`);
     }
     const label = `${vesselNameById(vesselId)} · ${formatDateOnly(next.shift_date)} · ${statusLabel(next.shift_name)}`;
-    if (!(await uiConfirm(`Start ${label}?\nOpening fuel is carried forward from the previous shift.`, { title: "Start next shift", confirmLabel: "Start shift" }))) return;
+    const single = singleShiftDayWanted(next.shift_name);
+    if (!(await uiConfirm(`Start ${label}?\nOpening fuel is carried forward from the previous shift.${single ? SINGLE_SHIFT_NOTE : ""}`, { title: "Start next shift", confirmLabel: "Start shift" }))) return;
     const s = await api("/api/fuel/shift/open", {
       method: "POST",
-      body: JSON.stringify({ vessel_id: vesselId, ...next }),
+      body: JSON.stringify({ vessel_id: vesselId, ...next, single_shift_day: single }),
     });
     message(`Started ${label}.`, "success");
     await showLoadedShift(s);
@@ -344,6 +347,8 @@ function renderShiftSummary(shift, balance = null) {
   el.innerHTML = [
     item("Shift", `${esc(vesselNameById(shift.vessel_id))} · ${esc(formatDateOnly(shift.shift_date))} · ${esc(shiftNameLabel(shift.shift_name))}`, "shift-summary-title"),
     item("Status", statusPill(shift.status)),
+    ...(shift.single_shift_day ? [item("Day", "Only shift today")] : []),
+    ...(shift.source === "SINGLE_SHIFT" ? [item("Evening", "Not worked (single-shift day)")] : []),
     item("Opening", `${litres(shift.opening_fuel)} L`),
     item("Current balance", `${litres(balance?.closing_fuel ?? shift.calculated_closing_fuel)} L`),
   ].join("");
@@ -414,6 +419,60 @@ async function refreshShiftEquipment() {
   clearShiftProductionFields();
   renderShiftSummary(null);
   renderCloseChecklist([]);
+  updateSingleShiftDayControl();
+}
+
+// "Only one shift today": set on a MORNING. Nothing happens to the evening
+// until the morning closes; then an empty evening is recorded and closed, so
+// the morning's fuel entries are not locked by a later shift meanwhile.
+const SINGLE_SHIFT_NOTE =
+  "\n\nOnly one shift today: when this morning shift is closed, the evening shift is recorded as not worked (opened and closed automatically, with no entries).";
+
+function singleShiftDayWanted(shiftName) {
+  return shiftName === "MORNING" && Boolean($("singleShiftDay")?.checked);
+}
+
+function updateSingleShiftDayControl() {
+  const wrap = $("singleShiftDayWrap");
+  const box = $("singleShiftDay");
+  if (!wrap || !box) return;
+  if (!activeShift) {
+    // Applies to the next MORNING that is started from this form.
+    wrap.classList.remove("hidden", "is-disabled");
+    box.disabled = false;
+    return;
+  }
+  const isMorning = activeShift.shift_name === "MORNING";
+  wrap.classList.toggle("hidden", !isMorning);
+  box.checked = isMorning && Boolean(activeShift.single_shift_day);
+  const editable = isMorning && activeShift.status === "OPEN";
+  box.disabled = !editable;
+  wrap.classList.toggle("is-disabled", !editable);
+}
+
+async function changeSingleShiftDay() {
+  const box = $("singleShiftDay");
+  if (!activeShift) return; // remembered until a morning is started
+  if (activeShift.shift_name !== "MORNING" || activeShift.status !== "OPEN") {
+    updateSingleShiftDayControl();
+    return;
+  }
+  try {
+    activeShift = await api(`/api/fuel/shift/${activeShift.id}/single-shift-day`, {
+      method: "PATCH",
+      body: JSON.stringify({ single_shift_day: box.checked }),
+    });
+    message(
+      box.checked
+        ? "Marked as the only shift today. The evening shift will be recorded as not worked when this shift is closed."
+        : "No longer the only shift today.",
+      "success",
+    );
+    await loadShiftReport();
+  } catch (e) {
+    message(e.message, "error");
+    updateSingleShiftDayControl();
+  }
 }
 
 // What closing the open shift still needs, from the same rules the server
@@ -434,7 +493,9 @@ function renderCloseChecklist(checks) {
       <span class="close-check-mark" aria-hidden="true">${c.ok ? "✓" : "!"}</span>
       <span><strong>${esc(c.label)}</strong>${c.detail ? ` <span class="muted">${esc(c.detail)}</span>` : ""}</span>
       <span class="sr-only">${c.ok ? "done" : "missing"}</span>
-    </li>`).join("")}</ul>`;
+    </li>`).join("")}</ul>${activeShift?.single_shift_day
+      ? '<div class="muted mt8">Only shift today: closing it also records the evening shift as not worked.</div>'
+      : ""}`;
 }
 async function loadShiftReport() {
   try {
@@ -443,6 +504,7 @@ async function loadShiftReport() {
     const r = await api(`/api/fuel/shift/${activeShift.id}/report`);
     activeShift = r.shift;
     populateShiftProductionFields();
+    updateSingleShiftDayControl();
 
     const b = r.balance;
     const transactions = r.transactions || [];

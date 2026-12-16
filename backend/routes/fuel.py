@@ -22,6 +22,7 @@ from backend.schemas.fuel import (
     ShiftBalanceResponse,
     ShiftCloseResponse,
     ShiftOpenRequest,
+    SingleShiftDayUpdate,
     ShiftProductionDataUpdate,
     ShiftReopenRequest,
     ShiftReportResponse,
@@ -519,11 +520,34 @@ def open_shift(
         shift_date=payload.shift_date,
         shift_name=payload.shift_name,
         created_by_user_id=current_user.id,
+        single_shift_day=payload.single_shift_day,
     )
 
     db.commit()
     db.refresh(shift)
 
+    return FuelService.annotate_later_shift(db, shift)
+
+
+@router.patch(
+    "/shift/{shift_id}/single-shift-day",
+    response_model=ShiftResponse,
+)
+def set_single_shift_day(
+    shift_id: int,
+    payload: SingleShiftDayUpdate,
+    db: Session = Depends(db_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Mark an open MORNING as the day's only shift (or undo it)."""
+    shift = FuelService.set_single_shift_day(
+        db=db,
+        shift_id=shift_id,
+        single_shift_day=payload.single_shift_day,
+        updated_by_user_id=current_user.id,
+    )
+    db.commit()
+    db.refresh(shift)
     return FuelService.annotate_later_shift(db, shift)
 
 @router.get(

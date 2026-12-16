@@ -121,7 +121,7 @@ const AUDIT_HIDDEN_FIELDS = new Set([
   "reference_id", "reference_type", "ledger_transaction_created", "attachment_id",
   "transfer_id", "fuel_ledger_entries", "fuel_ledger_entries_added", "affects_balance",
   "password_reset", "active_sessions_revoked", "downstream_reconciled_count",
-  "declared_content_type",
+  "declared_content_type", "source",
 ]);
 
 const TX_TYPE_LABELS = {
@@ -246,9 +246,15 @@ function auditSentence(entry) {
   switch (entry.action) {
     // Shifts
     case "CREATE_SHIFT":
-      return `opened a new shift with ${b(auditL(n.opening_fuel))} opening fuel`;
+      if (n.source === "SINGLE_SHIFT") return "recorded the evening shift as not worked (the morning was the only shift of the day)";
+      return `opened a new shift with ${b(auditL(n.opening_fuel))} opening fuel${n.single_shift_day ? ", as the only shift of the day" : ""}`;
+    case "SET_SINGLE_SHIFT_DAY":
+      return n.single_shift_day
+        ? "marked the shift as the only shift of the day (no evening shift)"
+        : "unmarked the shift as the only shift of the day";
     case "CLOSE_SHIFT": {
       const waived = Array.isArray(n.waived_requirements) && n.waived_requirements.length ? `, waiving: ${esc(n.waived_requirements.join(", ").toLowerCase().replace(/_/g, " "))}` : "";
+      if (n.close_source === "AUTO_SINGLE_SHIFT") return "closed the evening shift automatically with no entries (not worked)";
       const how = n.close_source && n.close_source !== "MANUAL" ? ` (${esc(humanizeKey(n.close_source).toLowerCase())})` : "";
       return `closed the shift with ${b(auditL(n.calculated_closing_fuel))} remaining${how}${waived}`;
     }

@@ -2,7 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base
@@ -106,7 +106,15 @@ class Shift(Base):
         index=True,
     )
 
-    # "MANUAL" or "AUTO_IOT"; NULL while the shift is open.
+    # MORNING shifts only: no evening shift is worked that day. Closing the
+    # morning then records an empty, closed evening (source "SINGLE_SHIFT",
+    # close_source "AUTO_SINGLE_SHIFT") so the chain stays continuous.
+    single_shift_day: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+    )
+
+    # "MANUAL", "AUTO_IOT" or "AUTO_SINGLE_SHIFT"; NULL while the shift is open.
     close_source: Mapped[str | None] = mapped_column(
         String(20),
         nullable=True,

@@ -2612,3 +2612,22 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
   white-space: nowrap;
   border: 0;
 }
+
+/* Small checkbox under a form field (e.g. "Only one shift today") */
+.inline-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink2);
+  cursor: pointer;
+}
+.inline-check input {
+  margin: 0;
+}
+.inline-check.is-disabled {
+  cursor: default;
+  color: var(--ink3);
+}

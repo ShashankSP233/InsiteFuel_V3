@@ -36,7 +36,7 @@ async function loadAdminShifts() {
           vessels.find((item) => Number(item.id) === Number(shift.vessel_id))?.name ||
           `Vessel #${shift.vessel_id}`,
         ),
-        esc(shift.shift_name),
+        shiftNameWithNote(shift),
         esc(shift.status),
         `<button class="btn btn-sm" onclick="viewAdminShift(${shift.id})">View</button>`,
       ]),
@@ -81,7 +81,7 @@ async function viewAdminShift(shiftId, skipUnsavedPrompt = false) {
       ["Vessel", esc(vessel?.name || `Vessel #${shift.vessel_id}`)],
       ["Project", esc(project?.name || "-")],
       ["Site", esc(site?.name || "-")],
-      ["Shift", esc(shift.shift_name)],
+      ["Shift", shiftNameWithNote(shift)],
       ["Status", esc(shift.status)],
       ["Opening fuel", `${litres(shift.opening_fuel)} L`],
       ["Calculated closing fuel", `${litres(shift.calculated_closing_fuel)} L`],

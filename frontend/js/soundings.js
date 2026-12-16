@@ -116,7 +116,13 @@ async function loadSoundingShift() {
 
     let missingMessage = "";
 
-    if (count === 0) {
+    if (shift.source === "SINGLE_SHIFT") {
+      missingMessage = `
+        <div class="muted">
+          No evening shift was worked on this day (single-shift day), so no sounding is needed.
+        </div>
+      `;
+    } else if (count === 0) {
       missingMessage = `
         <div class="note note-warn">
           <strong>Sounding required.</strong>

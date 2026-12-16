@@ -267,6 +267,14 @@ function statusPill(status) {
   return `<span class="pill pill-${tone}">${esc(statusLabel(status))}</span>`;
 }
 
+// Shift name plus the single-shift-day note, as escaped HTML.
+function shiftNameWithNote(shift) {
+  const note = shift?.source === "SINGLE_SHIFT"
+    ? " (not worked)"
+    : shift?.single_shift_day ? " (only shift of the day)" : "";
+  return `${esc(shift?.shift_name ?? "")}${note ? `<span class="muted">${esc(note)}</span>` : ""}`;
+}
+
 function shiftNameLabel(name) {
   return name === "MORNING" ? "Morning" : name === "EVENING" ? "Evening" : String(name || "");
 }

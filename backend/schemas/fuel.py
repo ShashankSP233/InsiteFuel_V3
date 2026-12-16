@@ -101,6 +101,11 @@ class ShiftResponse(BaseModel):
     status: str
     created_at: datetime
     closed_at: datetime | None
+    # MORNING: the day's only shift. Evening recorded automatically for such
+    # a day: source "SINGLE_SHIFT", close_source "AUTO_SINGLE_SHIFT".
+    single_shift_day: bool | None = None
+    source: str | None = None
+    close_source: str | None = None
     # Set by FuelService.annotate_later_shift on single-shift responses.
     has_later_shift: bool = False
     next_shift_label: str | None = None
@@ -140,6 +145,11 @@ class ShiftOpenRequest(BaseModel):
     vessel_id: int
     shift_date: date
     shift_name: str
+    # MORNING only: no evening shift is worked that day.
+    single_shift_day: bool = False
+
+class SingleShiftDayUpdate(BaseModel):
+    single_shift_day: bool
 
 class CloseCheckResponse(BaseModel):
     key: str

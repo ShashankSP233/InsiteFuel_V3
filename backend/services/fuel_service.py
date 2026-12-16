@@ -199,9 +199,14 @@ class FuelService:
         shift_date: date,
         shift_name: str,
         created_by_user_id: int | None = None,
+        single_shift_day: bool = False,
     ) -> Shift:
         """
         Get an existing shift or create it.
+
+        ``single_shift_day`` (MORNING only) marks a day on which no evening
+        shift is worked; see ``set_single_shift_day``. It only applies when
+        the shift is created here.
 
         Shift sequence:
             MORNING -> EVENING -> next day's MORNING
@@ -221,6 +226,8 @@ class FuelService:
             raise ValueError(
                 "shift_name must be either MORNING or EVENING."
             )
+        if single_shift_day and shift_name != ShiftName.MORNING:
+            raise ValueError("Only a MORNING shift can be marked as the day's only shift.")
 
         # Serialise shift creation per vessel *before* looking anything up,
         # so two requests cannot both decide that the shift is missing.
@@ -314,6 +321,7 @@ class FuelService:
             shift_name=shift_name,
             opening_fuel=previous_shift.calculated_closing_fuel,
             status=ShiftStatus.OPEN,
+            single_shift_day=True if single_shift_day else None,
         )
 
         db.add(shift)
@@ -332,11 +340,139 @@ class FuelService:
                 "shift_name": shift.shift_name,
                 "opening_fuel": str(shift.opening_fuel),
                 "status": shift.status,
+                **({"single_shift_day": True} if single_shift_day else {}),
             },
-            details="Shift opened; opening fuel carried forward from the previous shift.",
+            details=(
+                "Shift opened; opening fuel carried forward from the previous shift."
+                + (" Marked as the day's only shift (no evening shift)." if single_shift_day else "")
+            ),
         )
 
         return shift
+
+    @staticmethod
+    def set_single_shift_day(
+        db: Session,
+        shift_id: int,
+        single_shift_day: bool,
+        updated_by_user_id: int | None = None,
+    ) -> Shift:
+        """
+        Mark (or unmark) an open MORNING shift as the day's only shift.
+
+        Nothing happens to the evening now: creating it would lock the
+        morning, whose fuel entries are only allowed while it is the
+        vessel's latest shift. When the marked morning closes, an empty
+        evening is recorded and closed (see ``_close_single_shift_evening``).
+        """
+        shift_hint = db.get(Shift, shift_id)
+        if shift_hint is None:
+            raise ValueError("Shift not found.")
+
+        FuelService.lock_vessels(db, [shift_hint.vessel_id])
+        shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
+
+        if shift.shift_name != ShiftName.MORNING:
+            raise ValueError("Only a MORNING shift can be marked as the day's only shift.")
+        if shift.status != ShiftStatus.OPEN:
+            raise ValueError("Only an OPEN shift can be changed.")
+
+        new_value = True if single_shift_day else None
+        if bool(shift.single_shift_day) == bool(new_value):
+            return shift
+
+        old_value = bool(shift.single_shift_day)
+        shift.single_shift_day = new_value
+        db.flush()
+
+        AuditService.log(
+            db=db,
+            user_id=updated_by_user_id,
+            action="SET_SINGLE_SHIFT_DAY",
+            entity="shifts",
+            entity_id=shift.id,
+            old_values={"single_shift_day": old_value},
+            new_values={"single_shift_day": bool(new_value)},
+            details=(
+                "Marked as the day's only shift: no evening shift will be worked."
+                if new_value
+                else "No longer the day's only shift: an evening shift may be worked."
+            ),
+        )
+        return shift
+
+    @staticmethod
+    def _close_single_shift_evening(
+        db: Session,
+        morning: Shift,
+        user_id: int | None,
+    ) -> Shift | None:
+        """
+        Record the evening of a single-shift day: created and closed at once,
+        with no fuel entries, so the chain MORNING -> EVENING -> next MORNING
+        stays continuous. Opening and closing are the morning's closing.
+        Does nothing if that evening already exists (e.g. the morning was
+        reopened and closed again).
+        """
+        existing = db.scalar(
+            select(Shift).where(
+                Shift.vessel_id == morning.vessel_id,
+                Shift.shift_date == morning.shift_date,
+                Shift.shift_name == ShiftName.EVENING,
+            )
+        )
+        if existing is not None:
+            return None
+
+        closing = morning.calculated_closing_fuel
+        evening = Shift(
+            vessel_id=morning.vessel_id,
+            shift_date=morning.shift_date,
+            shift_name=ShiftName.EVENING,
+            opening_fuel=closing,
+            calculated_closing_fuel=closing,
+            status=ShiftStatus.CLOSED,
+            closed_at=now_ist(),
+            source="SINGLE_SHIFT",
+            close_source="AUTO_SINGLE_SHIFT",
+        )
+        db.add(evening)
+        db.flush()
+
+        AuditService.log(
+            db=db,
+            user_id=user_id,
+            action="CREATE_SHIFT",
+            entity="shifts",
+            entity_id=evening.id,
+            new_values={
+                "vessel_id": evening.vessel_id,
+                "shift_date": evening.shift_date.isoformat(),
+                "shift_name": evening.shift_name,
+                "opening_fuel": str(evening.opening_fuel),
+                "status": ShiftStatus.OPEN,
+                "source": evening.source,
+            },
+            details=(
+                "Evening shift recorded automatically: the morning was the day's "
+                "only shift, so no evening shift was worked."
+            ),
+        )
+        AuditService.log(
+            db=db,
+            user_id=user_id,
+            action="CLOSE_SHIFT",
+            entity="shifts",
+            entity_id=evening.id,
+            old_values={"status": ShiftStatus.OPEN},
+            new_values={
+                "status": evening.status,
+                "close_source": evening.close_source,
+                "calculated_closing_fuel": str(closing),
+            },
+            details="Closed automatically with no entries: no evening shift was worked.",
+        )
+        return evening
 
     @staticmethod
     def establish_initial_opening_fuel(
@@ -1277,6 +1413,13 @@ class FuelService:
                 else "Shift closed and final fuel balance calculated."
             ),
         )
+
+        if (
+            not system_close
+            and shift.shift_name == ShiftName.MORNING
+            and shift.single_shift_day
+        ):
+            FuelService._close_single_shift_evening(db, shift, closed_by_user_id)
 
         return shift
 

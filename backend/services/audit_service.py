@@ -66,6 +66,7 @@ AUDIT_CATEGORIES: dict[str, tuple[str, ...]] = {
         "CLOSE_SHIFT",
         "REOPEN_SHIFT",
         "UPDATE_SHIFT_PRODUCTION_DATA",
+        "SET_SINGLE_SHIFT_DAY",
         "RECONCILE_DOWNSTREAM_SHIFT_FUEL",
     ),
     "fuel": (

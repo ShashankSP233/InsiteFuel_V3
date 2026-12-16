@@ -215,6 +215,10 @@ class ShiftFuelReportService:
                     if transfer.manager_remark:
                         remarks.append(transfer.manager_remark.strip())
 
+            if shift.source == "SINGLE_SHIFT":
+                remarks.insert(0, "Not worked (single-shift day)")
+            elif shift.single_shift_day:
+                remarks.insert(0, "Only shift of the day")
             unique_remarks = list(dict.fromkeys(item for item in remarks if item))
             report_rows.append(
                 {
