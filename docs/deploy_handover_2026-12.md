@@ -6,6 +6,7 @@ This is the production server, and the database holds real fuel records. Your jo
 - If anything looks wrong, stop and tell me.
 
 ## What happened so far
+
 - The first attempt, at `a0933e0`, was stopped before any change to the database. The app read the machine-wide `DATABASE_URL`, which belongs to another application, instead of `INSITEFUEL_DATABASE_URL` from `.env`.
 - That is fixed in `1a60cf1`. The old unprefixed names `DATABASE_URL`, `DEBUG` and `APP_NAME` are now read only from InsiteFuel's own `.env`, never from the machine's environment.
 - The database is unchanged, still at alembic revision `b3e8d41c7a92`. Nothing was written to the other app's `postgres` database.
@@ -14,12 +15,14 @@ This is the production server, and the database holds real fuel records. Your jo
 - The app may currently be running the old code if it was rolled back meanwhile. Check with `pm2 status` and `git log --oneline -1`.
 
 ## How this server runs (verify)
+
 - App folder: `D:\InsiteFuel`. The app runs under PM2 as `InsiteFuel` (`start.bat`) on port 8010.
 - PostgreSQL 18. The database is named in `.env` as `INSITEFUEL_DATABASE_URL`.
 - A machine-wide `DATABASE_URL` for another application exists. Leave it alone; the app now ignores it.
 - Never print, copy into chat, or commit `.env` or the database password. Never overwrite `.env`.
 
 ## Step 1: backup
+
 - **If the old app has run since the first backup and people used it:** make a fresh backup in `D:\InsiteFuel_backups\pre-deploy-<yyyy-mm-dd_hhmm>`, as in the first attempt:
   - `pg_dump -Fc` to `database.dump`, and a plain `pg_dump` to `database.sql`. Pass the password through `PGPASSWORD` in the environment.
   - `robocopy` the attachments.
@@ -33,11 +36,13 @@ This is the production server, and the database holds real fuel records. Your jo
 - Tell me which backup you'll use, and wait for my OK.
 
 ## Step 2: get the fixed code
+
 1. `pm2 stop InsiteFuel`
 2. `git status`. There must be no modified tracked files.
 3. `git fetch origin`, then `git checkout main`, then `git pull origin main`. Confirm `git log --oneline -1` shows `1a60cf1` or newer.
 
 ## Step 3: confirm the right database BEFORE migrating (required)
+
 Run these with the machine-wide `DATABASE_URL` still set, as it normally is.
 
 1. `.venv\Scripts\python -c "from backend.config import settings; print(settings.database_url.rsplit('/',1)[1])"` must print `insitefuel_v3`.
@@ -46,6 +51,7 @@ Run these with the machine-wide `DATABASE_URL` still set, as it normally is.
 If either shows anything else, stop and tell me. Do not migrate.
 
 ## Step 4: update
+
 1. `.venv\Scripts\activate`, then `pip install -r requirements.txt`.
 2. `alembic upgrade head`. The target is `b2d8f5e3a071`. Five additive migrations apply (new tables and nullable columns only):
    - fuel ledger links
@@ -58,6 +64,7 @@ If either shows anything else, stop and tell me. Do not migrate.
 3. `pm2 restart InsiteFuel` (or `pm2 start InsiteFuel`), then `pm2 save`.
 
 ## Step 5: verify
+
 1. Check `pm2 status` and `pm2 logs InsiteFuel --lines 50` for tracebacks.
 2. Check the web addresses:
    - `curl -I http://127.0.0.1:8010/` returns 307 to `/ui/`.
@@ -77,6 +84,7 @@ If either shows anything else, stop and tell me. Do not migrate.
 Users should refresh their browsers. They can now open just `http://SERVER_IP:8010`.
 
 ## Rollback (only if needed, and ask me first)
+
 1. `pm2 stop InsiteFuel`
 2. `git checkout server-main-cbd5d7c`
 3. If migrations ran, restore the database from the backup. Don't use `alembic downgrade`.
@@ -86,6 +94,7 @@ Users should refresh their browsers. They can now open just `http://SERVER_IP:80
 4. `pip install -r requirements.txt`, then `pm2 start InsiteFuel`.
 
 ## Rules
+
 - Ask before anything destructive: dropping a database, deleting files, `git reset --hard`, or force operations.
 - Don't commit or push from the server.
 - Don't edit code or migrations to make something pass.
