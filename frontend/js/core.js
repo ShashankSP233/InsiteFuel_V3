@@ -628,13 +628,55 @@ function params(data) {
   });
   return q.toString();
 }
+// Master lists scroll inside their own box and have a filter box above them,
+// so a long list (hundreds of vessels, thousands of engines) stays usable.
+const MASTER_FILTER_HINTS = {
+  projectsList: "Filter projects by name, code or description",
+  sitesList: "Filter sites by name, code or project",
+  vesselTypesList: "Filter vessel types",
+  lubricantTypesList: "Filter lubricants",
+  vesselsList: "Filter vessels by name, code, project, site or type",
+  equipmentList: "Filter equipment by name, vessel, type or code",
+};
+
+function ensureMasterFilter(id) {
+  if ($(`${id}Filter`)) return;
+  const wrap = document.createElement("div");
+  wrap.className = "master-filter";
+  wrap.innerHTML = `<input id="${id}Filter" type="search" autocomplete="off"
+      placeholder="${esc(MASTER_FILTER_HINTS[id])}" aria-label="${esc(MASTER_FILTER_HINTS[id])}"
+      oninput="applyMasterFilter('${id}')" />
+    <span id="${id}FilterCount" class="master-filter-count" aria-live="polite"></span>`;
+  $(id).before(wrap);
+}
+
+// Shows only the rows containing every typed word (any order, any case).
+function applyMasterFilter(id) {
+  const input = $(`${id}Filter`);
+  const tbody = $(id)?.querySelector("tbody");
+  if (!input || !tbody) return;
+  const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  tbody.querySelector(".master-filter-empty")?.remove();
+  const rows = [...tbody.rows].filter((row) => !row.querySelector("td.muted[colspan]"));
+  let shown = 0;
+  rows.forEach((row) => {
+    const text = row.textContent.toLowerCase();
+    const match = words.every((word) => text.includes(word));
+    row.hidden = !match;
+    if (match) shown += 1;
+  });
+  if (words.length && rows.length && !shown) {
+    const cols = tbody.closest("table").tHead.rows[0].cells.length;
+    tbody.insertAdjacentHTML("beforeend",
+      `<tr class="master-filter-empty"><td colspan="${cols}" class="muted">No matches for "${esc(input.value.trim())}".</td></tr>`);
+  }
+  $(`${id}FilterCount`).textContent = words.length
+    ? `${shown} of ${rows.length} shown`
+    : `${rows.length} in total`;
+}
+
 function table(id, heads, rows) {
-  const isMasterTable = [
-    "projectsList",
-    "sitesList",
-    "vesselsList",
-    "equipmentList",
-  ].includes(id);
+  const isMasterTable = MASTER_FILTER_HINTS[id] !== undefined;
   // Columns whose header carries a unit, e.g. "Received (L)", hold numbers
   // and are right-aligned.
   const numeric = heads.map((head) => /\((L|m|m³|hr|L\/hr|hrs?)\)\s*$/i.test(String(head)));
@@ -657,5 +699,9 @@ function table(id, heads, rows) {
         scroll.style.maxHeight = `${Math.ceil(headerHeight + rowsHeight)}px`;
       }
     }
+  }
+  if (isMasterTable) {
+    ensureMasterFilter(id);
+    applyMasterFilter(id);
   }
 }

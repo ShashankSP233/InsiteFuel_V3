@@ -2737,3 +2737,20 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
 .lub-stack th.num {
   width: 12%;
 }
+
+/* Filter box above each master list. */
+.master-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.master-filter input {
+  flex: 1;
+  max-width: 420px;
+}
+.master-filter-count {
+  color: var(--ink3);
+  font-size: 13px;
+  white-space: nowrap;
+}

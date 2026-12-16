@@ -107,6 +107,12 @@ async function updateVesselThreshold() {
   }
 }
 
+// Vessel name with its code, so the equipment list can be filtered by either.
+function masterVesselLabel(id) {
+  const vessel = vessels.find((v) => Number(v.id) === Number(id));
+  return vessel ? `${esc(vessel.name)} <span class="muted">(${esc(vessel.code)})</span>` : `Vessel ${esc(id)}`;
+}
+
 function renderMasters() {
   // -----------------------------
   // VESSEL TYPES (admin only)
@@ -235,7 +241,7 @@ function renderMasters() {
     ["ID", "Vessel", "Equipment", "Type", "Code", "Status", "Actions"],
     equipment.map((x) => [
       x.id,
-      chartVesselCode(x.vessel_id),
+      masterVesselLabel(x.vessel_id),
       esc(x.name),
       esc(x.equipment_type),
       esc(x.code),
