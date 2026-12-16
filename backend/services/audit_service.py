@@ -139,6 +139,15 @@ AUDIT_CATEGORIES: dict[str, tuple[str, ...]] = {
         "SET_VESSEL_IOT_MAPPING",
         "SET_EQUIPMENT_IOT_MAPPING",
     ),
+    "lubricants": (
+        "CREATE_LUBRICANT",
+        "UPDATE_LUBRICANT",
+        "ADD_VESSEL_LUBRICANT",
+        "UPDATE_VESSEL_LUBRICANT",
+        "RECORD_LUBRICANT_CHANGE",
+        "TRANSFER_LUBRICANT",
+        "VOID_LUBRICANT_CHANGE",
+    ),
     # Sign-ins are left out of "All activity" (see list_audit_logs): every
     # shift starts with some, and they would bury the changes.
     "access": (
@@ -177,6 +186,7 @@ CORRECTION_ACTIONS: tuple[str, ...] = (
     "DELETE_PRODUCTION_RECORD",
     "DELETE_ATTACHMENT",
     "REMOVE_SHIFT_ATTACHMENT_LINK",
+    "VOID_LUBRICANT_CHANGE",
 )
 
 ACTION_CATEGORY: dict[str, str] = {

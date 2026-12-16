@@ -36,6 +36,7 @@ from backend.routes.shift_attachments import router as shift_attachments_router
 from backend.routes.shift_archive import router as shift_archive_router
 from backend.routes.site import router as site_router
 from backend.routes.iot import router as iot_router
+from backend.routes.lubricants import router as lubricants_router
 from backend.services.iot_service import IotService
 
 # Show the app's own INFO messages (startup, IoT auto-close) in the server
@@ -185,6 +186,8 @@ app.include_router(shift_attachments_router)
 app.include_router(shift_archive_router)
 
 app.include_router(iot_router)
+
+app.include_router(lubricants_router)
 
 app.mount("/ui", StaticFiles(directory=frontend_directory, html=True), name="ui")
 
