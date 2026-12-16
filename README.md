@@ -219,8 +219,10 @@ happens, which may be weekly, monthly or less often.
   both sides. Entries are never edited or deleted.
 - **Register:** for a date range, one row per day with changes and, per
   lubricant, opening balance, received, consumption, transferred, balance
-  and remarks, the layout of the paper register. **Export Excel** downloads
-  the same layout.
+  and remarks. It is shown as one table per lubricant (or side by side, like
+  the paper register). **Export Excel** downloads the paper register's
+  layout for one vessel, or for several vessels at once with a tab per
+  vessel.
 
 The data is in `lubricants`, `vessel_lubricants` and the append-only
 `lubricant_transactions` (`backend/services/lubricant_service.py`). Every

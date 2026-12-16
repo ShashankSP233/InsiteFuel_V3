@@ -466,17 +466,103 @@ async function voidLubricantEntry(id) {
   }
 }
 
+// Export: one vessel or many. Several vessels give one workbook with a tab
+// per vessel; the period is the register's From / To.
+let lubExportSelection = new Set();
+
 async function exportLubricantRegister() {
   try {
-    if (!lubSelectedVessel()) throw Error("Choose a vessel first.");
-    const r = await fetch(`/api/lubricants/register.xlsx?${lubRegisterQuery()}`, {
-      headers: { Authorization: `Bearer ${token()}` },
-    });
-    if (!r.ok) throw Error("Export failed. Try again.");
+    lubRegisterQuery(); // checks the From / To dates
+  } catch (e) {
+    return message(e.message, "error");
+  }
+  const from = $("lubFrom").value;
+  const to = $("lubTo").value;
+  const current = lubSelectedVessel();
+  lubExportSelection = new Set(current ? [current] : []);
+  const list = vessels.filter((v) => v.is_active !== false);
+  const items = list.map((v) => {
+    const on = lubExportSelection.has(Number(v.id));
+    const search = `${v.name} ${v.code} ${vesselProjectName(v)}`.toLowerCase();
+    return `<label class="vessel-checkbox-item${on ? " selected" : ""}" data-search="${esc(search)}">
+        <input type="checkbox" value="${v.id}"${on ? " checked" : ""} onchange="toggleLubExportVessel(this)" />
+        <span>${esc(v.name)} <span class="muted">${esc(v.code)}</span></span>
+      </label>`;
+  }).join("");
+  const period = from || to
+    ? `${from ? formatDateOnly(from) : "the start"} to ${to ? formatDateOnly(to) : "today"}`
+    : "all dates";
+  const pending = openDialog({
+    title: "Export lubricant registers",
+    html: `<div class="modal-message">Choose the vessels. Each one gets its own tab in the Excel file. Period: ${esc(period)} (set it with From / To on the register).</div>
+      <div class="master-filter mt8">
+        <input id="lubExportFilter" type="search" autocomplete="off" placeholder="Filter vessels by name, code or project"
+          oninput="filterLubExportVessels()" onkeydown="if (event.key === 'Enter') event.preventDefault()" />
+        <span id="lubExportCount" class="master-filter-count"></span>
+      </div>
+      <div class="flex mb8">
+        <button type="button" class="btn btn-sm" onclick="selectLubExportVessels(true)">Select all shown</button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick="selectLubExportVessels(false)">Clear shown</button>
+      </div>
+      <div id="lubExportVessels" class="vessel-checkbox-grid">${items}</div>`,
+    confirmLabel: "Download Excel",
+    wide: true,
+  });
+  updateLubExportCount();
+  if (!await pending) return;
+  const ids = [...lubExportSelection];
+  if (!ids.length) return message("Choose at least one vessel to export.", "warn");
+  const dates = params({ from_date: from, to_date: to });
+  if (ids.length === 1) {
+    await lubDownload(`/api/lubricants/register.xlsx?${params({ vessel_id: ids[0], from_date: from, to_date: to })}`, "lubricants.xlsx");
+  } else {
+    const vesselQuery = ids.map((id) => `vessel_ids=${id}`).join("&");
+    await lubDownload(`/api/lubricants/registers.xlsx?${vesselQuery}${dates ? `&${dates}` : ""}`, "lubricants.xlsx");
+  }
+}
+
+function toggleLubExportVessel(box) {
+  const id = Number(box.value);
+  if (box.checked) lubExportSelection.add(id);
+  else lubExportSelection.delete(id);
+  box.closest(".vessel-checkbox-item").classList.toggle("selected", box.checked);
+  updateLubExportCount();
+}
+
+function filterLubExportVessels() {
+  const words = $("lubExportFilter").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  document.querySelectorAll("#lubExportVessels .vessel-checkbox-item").forEach((item) => {
+    item.hidden = !words.every((word) => item.dataset.search.includes(word));
+  });
+  updateLubExportCount();
+}
+
+function selectLubExportVessels(on) {
+  document.querySelectorAll("#lubExportVessels .vessel-checkbox-item:not([hidden]) input").forEach((box) => {
+    box.checked = on;
+    toggleLubExportVessel(box);
+  });
+}
+
+function updateLubExportCount() {
+  const all = document.querySelectorAll("#lubExportVessels .vessel-checkbox-item");
+  const shown = [...all].filter((item) => !item.hidden).length;
+  const filtered = shown !== all.length ? `${shown} of ${all.length} shown · ` : "";
+  if ($("lubExportCount")) $("lubExportCount").textContent = `${filtered}${lubExportSelection.size} selected`;
+}
+
+async function lubDownload(url, fallbackName) {
+  try {
+    const r = await fetch(url, { headers: { Authorization: `Bearer ${token()}` } });
+    if (!r.ok) {
+      let detail = "Export failed. Try again.";
+      try { detail = (await r.json()).detail || detail; } catch { /* not JSON */ }
+      throw Error(detail);
+    }
     const match = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(await r.blob());
-    a.download = match ? match[1] : "lubricants.xlsx";
+    a.download = match ? match[1] : fallbackName;
     a.click();
     URL.revokeObjectURL(a.href);
   } catch (e) {

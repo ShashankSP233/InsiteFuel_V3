@@ -656,15 +656,62 @@ SUB_COLUMNS = ("Opening Balance", "Received", "Consumption", "Transferred", "Bal
 
 def register_workbook(register: dict) -> bytes:
     """The register as an .xlsx: DATE, then six columns per lubricant."""
-    from io import BytesIO
-
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-    from openpyxl.utils import get_column_letter
 
     wb = Workbook()
     ws = wb.active
     ws.title = "Lubricants"
+    _write_register_sheet(ws, register)
+    return _workbook_bytes(wb)
+
+
+_SHEET_NAME_BAD = set('[]:*?/\\')
+
+
+def _sheet_title(name: str, used: set[str]) -> str:
+    """An Excel tab name: at most 31 characters, no []:*?/\\, unique in the file."""
+    base = "".join("_" if ch in _SHEET_NAME_BAD else ch for ch in name).strip().strip("'") or "Vessel"
+    base = base[:31]
+    title, number = base, 2
+    while title.lower() in used:
+        suffix = f" ({number})"
+        title = base[: 31 - len(suffix)] + suffix
+        number += 1
+    used.add(title.lower())
+    return title
+
+
+def registers_workbook(registers: list[dict]) -> bytes:
+    """Several vessels' registers in one .xlsx, one tab per vessel."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    used: set[str] = set()
+    for register in registers:
+        ws = wb.create_sheet(_sheet_title(register["vessel_name"], used))
+        if register["lubricants"]:
+            _write_register_sheet(ws, register)
+        else:
+            ws.cell(row=1, column=1, value=register["vessel_name"]).font = Font(bold=True)
+            ws.cell(row=2, column=1, value="No lubricants are tracked on this vessel.")
+            ws.column_dimensions["A"].width = 45
+    return _workbook_bytes(wb)
+
+
+def _workbook_bytes(wb) -> bytes:
+    from io import BytesIO
+
+    buffer = BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def _write_register_sheet(ws, register: dict) -> None:
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
     thin = Side(style="thin", color="999999")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     bold = Font(bold=True)
@@ -725,7 +772,3 @@ def register_workbook(register: dict) -> bytes:
                 target.border = border
                 if offset < 5:
                     target.number_format = "#,##0.###"
-
-    buffer = BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()

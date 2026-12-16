@@ -1,7 +1,7 @@
 """Lubricant stock per vessel. Administrators only; changes take effect at once."""
 from datetime import date
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,7 @@ from backend.schemas.lubricant import (
     VesselLubricantAdd,
     VesselLubricantSummary,
 )
-from backend.services.lubricant_service import LubricantService, register_workbook
+from backend.services.lubricant_service import LubricantService, register_workbook, registers_workbook
 
 router = APIRouter(prefix="/api/lubricants", tags=["Lubricants"])
 
@@ -156,4 +156,34 @@ def register_xlsx(
         content=register_workbook(data),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="lubricants_{safe}.xlsx"'},
+    )
+
+
+MAX_EXPORT_VESSELS = 500
+
+
+@router.get("/registers.xlsx")
+def registers_xlsx(
+    vessel_ids: list[int] = Query(...),
+    from_date: date | None = None,
+    to_date: date | None = None,
+    db: Session = Depends(db_session),
+    _: User = Depends(admin_only),
+):
+    """Several vessels' registers in one workbook, one tab per vessel."""
+    ids = list(dict.fromkeys(vessel_ids))
+    if len(ids) > MAX_EXPORT_VESSELS:
+        raise ValueError(f"Choose at most {MAX_EXPORT_VESSELS} vessels for one export.")
+    if from_date and to_date and from_date > to_date:
+        raise ValueError("The From date must be on or before the To date.")
+    registers = [
+        LubricantService.register(db, vessel_id=vessel_id, from_date=from_date, to_date=to_date)
+        for vessel_id in ids
+    ]
+    registers.sort(key=lambda r: r["vessel_name"].lower())
+    period = f"_{from_date or 'start'}_to_{to_date or 'today'}" if from_date or to_date else ""
+    return Response(
+        content=registers_workbook(registers),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="lubricants_{len(registers)}_vessels{period}.xlsx"'},
     )

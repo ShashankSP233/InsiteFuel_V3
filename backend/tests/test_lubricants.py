@@ -13,7 +13,7 @@ from backend.models.audit_log import AuditLog
 from backend.models.lubricant import LubricantTransaction, VesselLubricant
 from backend.models.user import UserRole
 from backend.services import lubricant_service
-from backend.services.lubricant_service import LubricantService, register_workbook
+from backend.services.lubricant_service import LubricantService, register_workbook, registers_workbook
 from backend.tests.support import SqliteTestCase, dec
 
 D1, D2, D3 = date(2026, 11, 1), date(2026, 11, 8), date(2026, 11, 20)
@@ -157,6 +157,22 @@ class LubricantTest(SqliteTestCase):
         # Day 2: grease did not change, its stock is carried.
         self.assertEqual((sheet["H3"].value, sheet["L3"].value), (10, 10))
         self.assertEqual(sheet["F3"].value, 230)
+
+    def test_export_of_several_vessels_has_one_tab_each(self):
+        self.entry("CONSUMPTION", 20)
+        long_a = self.make_vessel("Very long vessel name number one: dredger/A", "L1")
+        long_b = self.make_vessel("Very long vessel name number one: dredger/B", "L2")
+        registers = [LubricantService.register(self.db, vessel_id=v, from_date=None, to_date=None) for v in (self.a, self.b, long_a, long_b)]
+        book = load_workbook(io.BytesIO(registers_workbook(registers)))
+        self.assertEqual(book.sheetnames[:2], ["Alpha", "Bravo"])
+        # Excel tab names: at most 31 characters, no ":" or "/", and unique.
+        self.assertEqual(book.sheetnames[2], "Very long vessel name number on")
+        self.assertEqual(book.sheetnames[3], "Very long vessel name numbe (2)")
+        self.assertTrue(all(len(n) <= 31 and ":" not in n and "/" not in n for n in book.sheetnames))
+        alpha = book["Alpha"]
+        self.assertEqual((alpha["A1"].value, alpha["B1"].value), ("DATE", "Engine oil 15W40 (L)"))
+        self.assertEqual(alpha["F4"].value, 180)
+        self.assertIn("No lubricants", book["Bravo"]["A2"].value)
 
     def test_changes_are_audited(self):
         self.entry("RECEIPT", 5)
