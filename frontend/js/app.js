@@ -218,10 +218,13 @@ const STATUS_META = {
   OPEN: ["Open", "ok"],
   CLOSED: ["Closed", "gray"],
   INITIATED: ["Initiated", "info"],
-  RECEIVING_CONFIRMED: ["Received", "violet"],
-  MANAGER_REVIEW: ["Awaiting review", "warn"],
+  // Transfers: RECEIVING_CONFIRMED and BALANCES_UPDATED are the stored names
+  // of "received, awaiting approval" and "approved". MANAGER_REVIEW only
+  // appears on old transfers and means the same as RECEIVING_CONFIRMED.
+  RECEIVING_CONFIRMED: ["Awaiting approval", "warn"],
+  MANAGER_REVIEW: ["Awaiting approval", "warn"],
+  BALANCES_UPDATED: ["Approved", "ok"],
   APPROVED: ["Approved", "ok"],
-  BALANCES_UPDATED: ["Balances updated", "ok"],
   REJECTED: ["Rejected", "bad"],
   VOIDED: ["Voided", "gray"],
   PENDING: ["Pending", "warn"],
@@ -1824,6 +1827,7 @@ async function createTransfer() {
 
 
 let transferRows = [];
+const TRANSFER_AWAITING_APPROVAL = ["RECEIVING_CONFIRMED", "MANAGER_REVIEW"];
 
 async function transferAction(id, action) {
   try {
@@ -1835,7 +1839,7 @@ async function transferAction(id, action) {
     if (action === "receive") {
       const result = await openDialog({
         title: "Confirm fuel received",
-        message: `${label}.\nEnter the quantity the receiving vessel actually got. Any difference is recorded as transfer loss.`,
+        message: `${label}.\nEnter the quantity the receiving vessel actually got. Any difference is recorded as transfer loss. A manager then approves the transfer.`,
         fields: [{
           name: "qty", label: "Received quantity (L)", type: "number", min: 0, step: "0.001", required: true,
           value: transfer?.initiated_quantity ?? "",
@@ -1845,9 +1849,6 @@ async function transferAction(id, action) {
       });
       if (!result) return;
       body = { received_quantity: result.qty };
-    }
-    if (action === "submit-review") {
-      if (!(await uiConfirm(`${label}.\nSend this transfer to a manager for approval?`, { title: "Submit for review", confirmLabel: "Submit" }))) return;
     }
     if (action === "approve" || action === "reject") {
       const approving = action === "approve";
@@ -1870,7 +1871,7 @@ async function transferAction(id, action) {
       method: "POST",
       body: JSON.stringify(body),
     });
-    const done = { receive: "Receipt confirmed", "submit-review": "Submitted for review", approve: "Transfer approved", reject: "Transfer rejected" };
+    const done = { receive: "Receipt confirmed, awaiting approval", approve: "Transfer approved", reject: "Transfer rejected" };
     message(`${done[action] || "Updated"}: transfer #${id}.`, "success");
     await loadTransfers();
   } catch (e) {
@@ -1888,10 +1889,7 @@ async function loadTransfers() {
       if (x.status === "INITIATED") {
         actions.push(`<button class="btn btn-sm btn-primary" onclick="transferAction(${x.id},'receive')">Confirm received</button>`);
       }
-      if (x.status === "RECEIVING_CONFIRMED") {
-        actions.push(`<button class="btn btn-sm" onclick="transferAction(${x.id},'submit-review')">Submit for review</button>`);
-      }
-      if (x.status === "MANAGER_REVIEW" && isManager()) {
+      if (TRANSFER_AWAITING_APPROVAL.includes(x.status) && isManager()) {
         actions.push(`<button class="btn btn-sm btn-success" onclick="transferAction(${x.id},'approve')">Approve</button>`);
         actions.push(`<button class="btn btn-sm btn-danger" onclick="transferAction(${x.id},'reject')">Reject</button>`);
       }
@@ -1953,7 +1951,7 @@ async function voidTransfer(transferId, afterVoid = null) {
       `${litres(transfer.initiated_quantity)} L sent` +
       (transfer.received_quantity != null ? `, ${litres(transfer.received_quantity)} L received` : "") +
       ` · ${statusLabel(transfer.status)}`;
-    const affectsBalances = ["APPROVED", "BALANCES_UPDATED"].includes(transfer.status);
+    const affectsBalances = transfer.status === "BALANCES_UPDATED";
     const form = await openDialog({
       title: "Void transfer",
       message: `${summary}\n\n${affectsBalances
@@ -2050,7 +2048,7 @@ async function loadFuelIssueReport() {
   const rows = await api(`/api/issues/admin/report?${fuelIssueReportQuery()}`);
   const total = rows.reduce((sum, row) => sum + n(row.quantity), 0);
   $("issueReportStatusMessage").textContent = `${rows.length} issue${rows.length === 1 ? "" : "s"} found; ${litres(total)} L total.`;
-  table("issueReportList", ["ID", "Source", "Shift date", "Shift", "Receiving vessel", "Quantity (L)", "Status", "Notes", "Admin remark"], rows.map((row) => [
+  table("issueReportList", ["ID", "Source", "Shift date", "Shift", "Receiving vessel", "Quantity (L)", "Status", "Notes", "Reviewer remark"], rows.map((row) => [
     row.id, esc(row.source_vessel), formatDateOnly(row.shift_date), esc(row.shift),
     esc(row.receiving_vessel), litres(row.quantity), esc(row.status),
     esc(row.notes || "—"), esc(row.admin_remark || "—"),
@@ -2150,7 +2148,7 @@ async function reviewFuelIssue(id, decision) {
       const form = await openDialog({
         title: "Approve fuel issue",
         message: `${summary}\nApproving deducts this quantity from the source shift.`,
-        fields: [{ name: "remark", label: "Admin remark", type: "textarea", rows: 2 }],
+        fields: [{ name: "remark", label: "Reviewer remark", type: "textarea", rows: 2 }],
         confirmLabel: "Preview effect",
       });
       if (!form) return;
@@ -2171,11 +2169,11 @@ async function reviewFuelIssue(id, decision) {
 async function loadFuelIssues() {
   const rows = await api("/api/issues");
   fuelIssueRows = rows;
-  table("fuelIssueList", ["#", "Source vessel", "Shift", "Receiving vessel", "Quantity (L)", "Notes", "Status", "Admin remark", ""], rows.map((row) => [
+  table("fuelIssueList", ["#", "Source vessel", "Shift", "Receiving vessel", "Quantity (L)", "Notes", "Status", "Reviewer remark", ""], rows.map((row) => [
     `<span class="mono">${row.id}</span>`, esc(chartVesselName(row.vessel_id)), `<span class="mono">#${row.shift_id}</span>`,
     esc(row.receiving_vessel), litres(row.quantity), esc(row.notes || "—"),
     statusPill(row.status), esc(row.admin_remark || "—"),
-    row.status === "PENDING" && isAdmin()
+    row.status === "PENDING" && isManager()
       ? `<button class="btn btn-sm btn-success" onclick="reviewFuelIssue(${row.id},'approve')">Approve</button> <button class="btn btn-sm btn-danger" onclick="reviewFuelIssue(${row.id},'reject')">Reject</button>`
       : "",
   ]));

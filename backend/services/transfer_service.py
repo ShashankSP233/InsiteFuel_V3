@@ -48,8 +48,8 @@ class TransferService:
         transfer = TransferService.lock_transfer(db, transfer_id)
         if transfer is None:
             raise ValueError("Transfer not found.")
-        if transfer.status != TransferStatus.BALANCES_UPDATED.value:
-            raise ValueError("Only BALANCES_UPDATED transfers can be recorded this way.")
+        if transfer.status != TransferStatus.APPROVED.value:
+            raise ValueError("Only approved transfers can be recorded this way.")
         if transfer.received_quantity is None or transfer.received_quantity <= 0:
             raise ValueError("Transfer must have a positive received quantity.")
 
@@ -308,7 +308,7 @@ class TransferService:
         if notes:
             transfer.notes = notes
 
-        transfer.status = TransferStatus.RECEIVING_CONFIRMED
+        transfer.status = TransferStatus.RECEIVED
 
         AuditService.log(
             db=db,
@@ -322,57 +322,16 @@ class TransferService:
                 "loss_quantity": None,
             },
             new_values={
-                "status": TransferStatus.RECEIVING_CONFIRMED.value,
+                "status": TransferStatus.RECEIVED.value,
                 "received_quantity": str(transfer.received_quantity),
                 "loss_quantity": str(transfer.loss_quantity),
                 "notes": transfer.notes,
             },
-            details="Receiving vessel confirmed the actual received fuel quantity.",
+            details="Receiving vessel confirmed the received quantity; the transfer now awaits approval.",
         )
 
         db.flush()
 
-        return transfer
-
-    @staticmethod
-    def submit_for_manager_review(
-        db: Session,
-        transfer_id: int,
-        submitted_by_user_id: int,
-    ) -> FuelTransfer:
-
-        transfer = TransferService.lock_transfer(db, transfer_id)
-
-        if transfer is None:
-            raise ValueError("Transfer not found.")
-
-        if transfer.status != TransferStatus.RECEIVING_CONFIRMED:
-            raise ValueError(
-                "Only receiving-confirmed transfers can be submitted for manager review."
-            )
-
-        if transfer.received_quantity is None:
-            raise ValueError(
-                "Received quantity must be recorded before review."
-            )
-
-        transfer.status = TransferStatus.MANAGER_REVIEW
-
-        db.flush()
-        AuditService.log(
-            db=db,
-            user_id=submitted_by_user_id,
-            action="SUBMIT_TRANSFER_FOR_REVIEW",
-            entity="transfers",
-            entity_id=transfer.id,
-            old_values={
-                "status": TransferStatus.RECEIVING_CONFIRMED.value,
-            },
-            new_values={
-                "status": TransferStatus.MANAGER_REVIEW.value,
-            },
-            details="Fuel transfer submitted for Manager/Admin review.",
-        )
         return transfer
 
     @staticmethod
@@ -398,10 +357,12 @@ class TransferService:
         if transfer is None:
             raise ValueError("Transfer not found.")
 
-        if transfer.status != TransferStatus.MANAGER_REVIEW:
+        if transfer.status not in TransferStatus.awaiting_approval():
             raise ValueError(
-                "Only transfers awaiting manager review can be rejected."
+                "Only received transfers awaiting approval can be rejected."
             )
+
+        old_status = transfer.status
 
         transfer.status = TransferStatus.REJECTED
         transfer.reviewed_by_user_id = reviewed_by_user_id
@@ -415,7 +376,7 @@ class TransferService:
             entity="transfers",
             entity_id=transfer.id,
             old_values={
-                "status": TransferStatus.MANAGER_REVIEW.value,
+                "status": old_status,
             },
             new_values={
                 "status": TransferStatus.REJECTED.value,
@@ -455,10 +416,12 @@ class TransferService:
         if transfer is None:
             raise ValueError("Transfer not found.")
 
-        if transfer.status != TransferStatus.MANAGER_REVIEW:
+        if transfer.status not in TransferStatus.awaiting_approval():
             raise ValueError(
-                "Only transfers awaiting manager review can be approved."
+                "Only received transfers awaiting approval can be approved."
             )
+
+        old_status = transfer.status
 
         if transfer.received_quantity is None:
             raise ValueError(
@@ -575,20 +538,16 @@ class TransferService:
                 reason=f"Approve transfer #{transfer.id}",
             )
 
+        # Both ledger entries exist now, so the transfer is applied.
+        approved_at = now_ist()
         transfer.status = TransferStatus.APPROVED
         transfer.reviewed_by_user_id = approved_by_user_id
-        transfer.reviewed_at = now_ist()
+        transfer.reviewed_at = approved_at
         transfer.approved_by_user_id = approved_by_user_id
-        transfer.approved_at = now_ist()
+        transfer.approved_at = approved_at
 
         if manager_remark:
             transfer.manager_remark = manager_remark.strip()
-
-        db.flush()
-
-        # Mark the transfer as fully applied only after both ledger
-        # transactions have been created successfully.
-        transfer.status = TransferStatus.BALANCES_UPDATED
 
         AuditService.log(
             db=db,
@@ -597,13 +556,13 @@ class TransferService:
             entity="transfers",
             entity_id=transfer.id,
             old_values={
-                "status": TransferStatus.MANAGER_REVIEW.value,
+                "status": old_status,
                 "initiated_quantity": str(initiated_quantity),
                 "received_quantity": str(received_quantity),
                 "loss_quantity": str(loss_quantity),
             },
             new_values={
-                "status": TransferStatus.BALANCES_UPDATED.value,
+                "status": TransferStatus.APPROVED.value,
                 "initiated_quantity": str(initiated_quantity),
                 "received_quantity": str(received_quantity),
                 "loss_quantity": str(loss_quantity),
@@ -645,8 +604,7 @@ class TransferService:
 
         allowed_statuses = {
             TransferStatus.INITIATED.value,
-            TransferStatus.RECEIVING_CONFIRMED.value,
-            TransferStatus.MANAGER_REVIEW.value,
+            *TransferStatus.awaiting_approval(),
         }
 
         if transfer.status not in allowed_statuses:
@@ -1002,7 +960,6 @@ class TransferService:
 
         allowed_statuses = {
             TransferStatus.APPROVED.value,
-            TransferStatus.BALANCES_UPDATED.value,
         }
 
         if transfer.status not in allowed_statuses:

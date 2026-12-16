@@ -123,7 +123,7 @@ def list_issues(db: Session = Depends(get_db), current_user: User = Depends(get_
 @router.post("/{issue_id}/approve", response_model=FuelIssueResponse)
 def approve_issue(issue_id: int, data: FuelIssueReview, dry_run: bool = False,
                   db: Session = Depends(get_db),
-                  current_user: User = Depends(require_roles(UserRole.ADMIN))):
+                  current_user: User = Depends(require_roles(UserRole.MANAGER))):
     def action():
         return IssueService.review(db, issue_id=issue_id, approved=True,
                                    reviewer_id=current_user.id, remark=data.admin_remark,
@@ -143,7 +143,7 @@ def approve_issue(issue_id: int, data: FuelIssueReview, dry_run: bool = False,
 
 @router.post("/{issue_id}/reject", response_model=FuelIssueResponse)
 def reject_issue(issue_id: int, data: FuelIssueReview, db: Session = Depends(get_db),
-                 current_user: User = Depends(require_roles(UserRole.ADMIN))):
+                 current_user: User = Depends(require_roles(UserRole.MANAGER))):
     try:
         issue = IssueService.review(db, issue_id=issue_id, approved=False,
                                     reviewer_id=current_user.id, remark=data.admin_remark)

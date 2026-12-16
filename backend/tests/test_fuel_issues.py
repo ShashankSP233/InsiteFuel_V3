@@ -97,13 +97,18 @@ class FuelIssueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only be issued from an open shift"):
             self._create()
 
-    def test_issue_cannot_be_approved_after_source_shift_closes(self):
-        issue = self._create()
+    def test_issue_approved_after_source_shift_closes_lands_on_that_shift(self):
+        issue = self._create("25")
         self.shift.status = "CLOSED"
+        self.shift.calculated_closing_fuel = Decimal("100")
         self.db.flush()
-        with self.assertRaisesRegex(ValueError, "source shift is closed"):
-            IssueService.review(self.db, issue_id=issue.id, approved=True, reviewer_id=2)
-        self.assertEqual(self.db.scalars(select(FuelTransaction)).all(), [])
+
+        IssueService.review(self.db, issue_id=issue.id, approved=True, reviewer_id=2)
+
+        rows = self.db.scalars(select(FuelTransaction)).all()
+        self.assertEqual([(row.shift_id, row.transaction_type) for row in rows], [(self.shift.id, "ISSUE_OUT")])
+        self.assertEqual(self.shift.status, "CLOSED")
+        self.assertEqual(self.shift.calculated_closing_fuel, Decimal("75.000"))
 
     def test_issue_approval_reconciles_downstream_shift_balances(self):
         issue = self._create("25")
@@ -123,8 +128,6 @@ class FuelIssueTests(unittest.TestCase):
         next_shift = FuelService.get_or_create_shift(
             self.db, self.vessel_id, date(2026, 10, 21), "MORNING", 1
         )
-        FuelService.reopen_shift(self.db, self.shift.id, 1, "Approve prior issue")
-
         with self.assertRaisesRegex(ValueError, "subsequent shifts"):
             IssueService.review(self.db, issue_id=issue.id, approved=True, reviewer_id=2)
         IssueService.review(self.db, issue_id=issue.id, approved=True, reviewer_id=2,

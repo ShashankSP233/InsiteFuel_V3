@@ -400,12 +400,6 @@ def create_transfer_demo(
         notes="15 litres seed transfer loss",
     )
 
-    TransferService.submit_for_manager_review(
-        db=db,
-        transfer_id=transfer.id,
-        submitted_by_user_id=operator1.id,
-    )
-
     TransferService.approve_transfer(
         db=db,
         transfer_id=transfer.id,

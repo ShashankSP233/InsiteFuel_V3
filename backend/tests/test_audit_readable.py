@@ -64,7 +64,6 @@ class AuditReadableTest(unittest.TestCase):
             self.dest_id, self.dest_morning.id, dec(200), 1,
         )
         TransferService.confirm_receiving(self.db, self.transfer.id, dec(190), 1)
-        TransferService.submit_for_manager_review(self.db, self.transfer.id, 1)
         TransferService.approve_transfer(self.db, self.transfer.id, 1)
         self.db.flush()
 

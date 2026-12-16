@@ -70,7 +70,6 @@ class TransferVoidTest(unittest.TestCase):
         )
         if received is not None:
             TransferService.confirm_receiving(self.db, transfer.id, dec(received), 1)
-            TransferService.submit_for_manager_review(self.db, transfer.id, 1)
             if approve:
                 TransferService.approve_transfer(self.db, transfer.id, 1)
         self.db.flush()
@@ -180,7 +179,7 @@ class TransferVoidTest(unittest.TestCase):
         self.assertEqual({row["vessel_id"] for row in result["affected_shifts"]},
                          {self.source_id, self.dest_id})
         refreshed = self.db.get(type(transfer), transfer.id)
-        self.assertEqual(refreshed.status, TransferStatus.BALANCES_UPDATED.value)
+        self.assertEqual(refreshed.status, TransferStatus.APPROVED.value)
         self.assertEqual(self._closing(self.db.get(Shift, self.source_morning.id)), dec(800))
 
 

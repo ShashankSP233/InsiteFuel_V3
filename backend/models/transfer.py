@@ -10,14 +10,35 @@ from backend.utils.time import now_ist
 
 
 class TransferStatus(str, Enum):
+    """
+    Transfer workflow: INITIATED -> RECEIVED -> APPROVED or REJECTED.
+    An approved transfer can later be VOIDED by an administrator.
+
+    RECEIVED and APPROVED keep the strings an earlier, longer workflow stored,
+    so existing rows need no rewrite. LEGACY_MANAGER_REVIEW only exists on
+    old rows (received, then submitted for review); it is never written any
+    more and is treated exactly like RECEIVED.
+    """
+
     INITIATED = "INITIATED"
-    RECEIVING_CONFIRMED = "RECEIVING_CONFIRMED"
-    MANAGER_REVIEW = "MANAGER_REVIEW"
-    APPROVED = "APPROVED"
+    RECEIVED = "RECEIVING_CONFIRMED"
+    APPROVED = "BALANCES_UPDATED"
     REJECTED = "REJECTED"
-    BALANCES_UPDATED = "BALANCES_UPDATED"
     # Removed by an administrator; any ledger effect has been reversed.
     VOIDED = "VOIDED"
+    LEGACY_MANAGER_REVIEW = "MANAGER_REVIEW"
+
+    @classmethod
+    def awaiting_approval(cls) -> tuple[str, ...]:
+        """Stored values of transfers a manager can approve or reject."""
+        return (cls.RECEIVED.value, cls.LEGACY_MANAGER_REVIEW.value)
+
+    @classmethod
+    def filter_values(cls, status: str) -> tuple[str, ...]:
+        """Stored values that a status filter should match."""
+        if status in cls.awaiting_approval():
+            return cls.awaiting_approval()
+        return (status,)
 
 
 class FuelTransfer(Base):

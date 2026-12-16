@@ -65,8 +65,6 @@ class IssueService:
             shift = next((candidate for candidate in vessel_shifts if candidate.id == issue.shift_id), None)
             if shift is None:
                 raise ValueError("Issue source shift is missing.")
-            if shift.status != "OPEN":
-                raise ValueError("The source shift is closed; reopen it before approving this issue.")
             subsequent_shifts = sorted(
                 (candidate for candidate in vessel_shifts if FuelService.is_later_shift(candidate, shift)),
                 key=FuelService.shift_order_key,
@@ -93,6 +91,9 @@ class IssueService:
                     reference_type="FUEL_ISSUE", reference_id=issue.id,
                     remarks=f"Issue to {issue.receiving_vessel}" + (f": {issue.notes}" if issue.notes else ""),
                     allow_downstream_reconciliation=bool(subsequent_shifts),
+                    # Like transfers, an issue approved after its shift closed
+                    # still lands on that shift; the audit log records it.
+                    allow_closed_shift=True,
                 )
                 downstream_changes = FuelService.reconcile_downstream_shifts(
                     db, shift_id=shift.id, reconciled_by_user_id=reviewer_id,
@@ -111,5 +112,6 @@ class IssueService:
                          old_values={"status": old_status},
                          new_values={"status": issue.status, "admin_remark": issue.admin_remark,
                                      "ledger_transaction_created": approved,
+                                     "source_shift_status": shift_hint.status,
                                      "downstream_reconciled": downstream_reconciled})
         return issue

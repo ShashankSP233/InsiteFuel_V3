@@ -826,7 +826,7 @@ class AdminDataManagementTests(unittest.TestCase):
         )
         transfer = SimpleNamespace(
             id=41,
-            status=TransferStatus.BALANCES_UPDATED.value,
+            status=TransferStatus.APPROVED.value,
             from_shift_id=4,
             from_vessel_id=3,
             to_shift_id=7,
@@ -905,7 +905,7 @@ class AdminDataManagementTests(unittest.TestCase):
         destination_shift = SimpleNamespace(id=7, vessel_id=8, shift_date=date(2026, 10, 13))
         transfer = SimpleNamespace(
             id=41,
-            status=TransferStatus.BALANCES_UPDATED.value,
+            status=TransferStatus.APPROVED.value,
             from_shift_id=4,
             from_vessel_id=3,
             to_shift_id=7,
@@ -936,7 +936,7 @@ class AdminDataManagementTests(unittest.TestCase):
 
     def test_approved_transfer_correction_can_reconcile_both_vessels(self):
         transfer = SimpleNamespace(
-            id=41, status=TransferStatus.BALANCES_UPDATED.value,
+            id=41, status=TransferStatus.APPROVED.value,
             from_shift_id=4, from_vessel_id=3, to_shift_id=7, to_vessel_id=8,
             initiated_quantity=Decimal("50"), received_quantity=Decimal("48"),
             loss_quantity=Decimal("2"), manager_remark=None, notes=None,

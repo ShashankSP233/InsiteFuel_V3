@@ -23,7 +23,6 @@ from backend.schemas.transfer import (
     TransferReject,
     TransferResponse,
     TransferReceive,
-    TransferSubmitReview,
     BalanceNeutralTransferLedgerRequest,
 )
 
@@ -139,36 +138,6 @@ def confirm_receiving(
 
 
 @router.post(
-    "/{transfer_id}/submit-review",
-    response_model=TransferResponse,
-)
-def submit_for_manager_review(
-    transfer_id: int,
-    data: TransferSubmitReview,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        transfer = TransferService.submit_for_manager_review(
-            db=db,
-            transfer_id=transfer_id,
-            submitted_by_user_id=current_user.id,
-        )
-
-        db.commit()
-        db.refresh(transfer)
-
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
-
-@router.post(
     "/{transfer_id}/reject",
     response_model=TransferResponse,
 )
@@ -252,7 +221,7 @@ def list_transfers(
 
     if transfer_status:
         statement = statement.where(
-            FuelTransfer.status == transfer_status
+            FuelTransfer.status.in_(TransferStatus.filter_values(transfer_status))
         )
 
     if from_vessel_id is not None:
@@ -297,7 +266,7 @@ def _admin_transfer_rows(
             Shift.shift_date <= to_date
         )
     if transfer_status:
-        statement = statement.where(FuelTransfer.status == transfer_status)
+        statement = statement.where(FuelTransfer.status.in_(TransferStatus.filter_values(transfer_status)))
     if vessel_id is not None:
         statement = statement.where(
             (FuelTransfer.from_vessel_id == vessel_id)
@@ -645,12 +614,6 @@ def admin_correct_transfer(
             raise ValueError("Source shift does not belong to source vessel.")
         if destination_shift.vessel_id != transfer.to_vessel_id:
             raise ValueError("Destination shift does not belong to destination vessel.")
-        if source_shift.status != "OPEN" or destination_shift.status != "OPEN":
-            raise ValueError(
-                "Transfer corrections require both shifts to be OPEN. "
-                "Reopen them explicitly before correcting the transfer."
-            )
-
         if transfer.status == TransferStatus.INITIATED.value:
             if data.received_quantity is not None:
                 raise ValueError(
@@ -664,10 +627,7 @@ def admin_correct_transfer(
                 notes=data.notes,
                 correction_reason=data.reason.strip(),
             )
-        elif transfer.status in {
-            TransferStatus.RECEIVING_CONFIRMED.value,
-            TransferStatus.MANAGER_REVIEW.value,
-        }:
+        elif transfer.status in TransferStatus.awaiting_approval():
             return TransferService.correct_transfer_before_approval(
                 db=db,
                 transfer_id=transfer_id,
@@ -677,10 +637,7 @@ def admin_correct_transfer(
                 notes=data.notes,
                 correction_reason=data.reason.strip(),
             )
-        elif transfer.status in {
-            TransferStatus.APPROVED.value,
-            TransferStatus.BALANCES_UPDATED.value,
-        }:
+        elif transfer.status == TransferStatus.APPROVED.value:
             if (
                 data.initiated_quantity is None
                 and data.received_quantity is None

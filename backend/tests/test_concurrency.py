@@ -55,7 +55,6 @@ class ConcurrentTransferApprovalTest(unittest.TestCase):
                 db, ids[0].id, shifts[0].id, ids[1].id, shifts[1].id, dec(200), user.id,
             )
             TransferService.confirm_receiving(db, transfer.id, dec(190), user.id)
-            TransferService.submit_for_manager_review(db, transfer.id, user.id)
             db.commit()
             self.transfer_id = transfer.id
 
@@ -98,7 +97,7 @@ class ConcurrentTransferApprovalTest(unittest.TestCase):
             )
             status = db.get(backend.models.FuelTransfer, self.transfer_id).status
         self.assertEqual(out_rows, 1)
-        self.assertEqual(status, TransferStatus.BALANCES_UPDATED.value)
+        self.assertEqual(status, TransferStatus.APPROVED.value)
 
 
 if __name__ == "__main__":

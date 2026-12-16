@@ -21,10 +21,6 @@ class TransferReceive(BaseModel):
     notes: str | None = Field(None, max_length=1000)
 
 
-class TransferSubmitReview(BaseModel):
-    pass
-
-
 class TransferReject(BaseModel):
     manager_remark: str = Field(min_length=1, max_length=1000)
 

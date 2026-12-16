@@ -1186,21 +1186,15 @@ class FuelService:
             )
 
         # ---------------------------------------------------------
-        # Completed transfers require at least one transfer note.
-        #
-        # Transfer notes are NOT required for:
-        #   INITIATED
-        #   RECEIVING_CONFIRMED
-        #   MANAGER_REVIEW
-        #   APPROVED
-        #
-        # They are required only when a completed transfer
-        # (BALANCES_UPDATED) is associated with this shift.
+        # Approved transfers on this shift (either side) need at least one
+        # transfer note. Pending transfers do not block closing; if one is
+        # approved later, the closed shift is updated and later shifts are
+        # reconciled, with an audit trail.
         # ---------------------------------------------------------
 
         completed_transfers = db.scalars(
             select(FuelTransfer).where(
-                FuelTransfer.status == TransferStatus.BALANCES_UPDATED,
+                FuelTransfer.status == TransferStatus.APPROVED.value,
                 or_(
                     FuelTransfer.from_shift_id == shift_id,
                     FuelTransfer.to_shift_id == shift_id,
@@ -1217,7 +1211,7 @@ class FuelService:
 
             if transfer_note_count < 1:
                 raise ValueError(
-                    f"Shift cannot be closed because completed "
+                    f"Shift cannot be closed because approved "
                     f"Transfer #{transfer.id} has no transfer note."
                 )
 

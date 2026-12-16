@@ -65,7 +65,6 @@ class TransferReportTotalsTest(unittest.TestCase):
             self.db, source, self.shift[source].id, dest, self.shift[dest].id, dec(sent), 1,
         )
         TransferService.confirm_receiving(self.db, transfer.id, dec(received), 1)
-        TransferService.submit_for_manager_review(self.db, transfer.id, 1)
         TransferService.approve_transfer(self.db, transfer.id, 1)
         self.db.flush()
         return transfer
