@@ -8,7 +8,7 @@ shift, so a correction can never ripple into balances someone else owns.
 """
 from sqlalchemy.orm import Session
 
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftStatus
 from backend.models.user import User, UserRole
 from backend.services.fuel_service import FuelService
 
@@ -31,7 +31,7 @@ def ensure_can_correct(
         raise ValueError("Shift not found.")
     if created_by_user_id != user.id:
         raise ValueError(f"You can only correct {what} you entered yourself. Ask an administrator.")
-    if shift.status != "OPEN":
+    if shift.status != ShiftStatus.OPEN:
         raise ValueError(f"This shift is closed. Ask an administrator to correct the {what}.")
     if FuelService.has_later_shift(db, shift):
         raise ValueError(

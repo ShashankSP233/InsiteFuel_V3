@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.engine import EngineEvent
 from backend.models.equipment import Equipment
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftName
 from backend.models.vessel import Vessel
 from backend.services import ledger
 from backend.models.production import ProductionRecord
@@ -91,8 +91,8 @@ class DashboardService:
             normalized_shift = shift_name.strip().upper()
 
             if normalized_shift not in {
-                "MORNING",
-                "EVENING",
+                ShiftName.MORNING,
+                ShiftName.EVENING,
             }:
                 raise ValueError(
                     "shift_name must be MORNING or EVENING."
@@ -563,7 +563,7 @@ class DashboardService:
 
         if shift_name is not None:
             normalized_shift = shift_name.strip().upper()
-            if normalized_shift not in {"MORNING", "EVENING"}:
+            if normalized_shift not in {ShiftName.MORNING, ShiftName.EVENING}:
                 raise ValueError("shift_name must be MORNING or EVENING.")
             shift_query = shift_query.where(Shift.shift_name == normalized_shift)
 

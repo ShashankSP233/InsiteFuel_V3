@@ -8,10 +8,13 @@ class VesselTypeCreate(BaseModel):
         min_length=1,
         max_length=50,
     )
+    # Omit to keep the old rule (only "Dredger" needs dredging data).
+    requires_dredging_data: bool | None = None
 
 
 class VesselTypeUpdate(BaseModel):
-    is_active: bool
+    is_active: bool | None = None
+    requires_dredging_data: bool | None = None
 
 
 class VesselTypeResponse(BaseModel):
@@ -22,6 +25,7 @@ class VesselTypeResponse(BaseModel):
     id: int
     name: str
     is_active: bool
+    requires_dredging_data: bool = False
     vessel_count: int = 0
     created_at: datetime
     updated_at: datetime

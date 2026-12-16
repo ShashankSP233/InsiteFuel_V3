@@ -4,7 +4,9 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from backend.routes.fuel import list_latest_vessel_shifts
+from backend.models.vessel_type import VesselType
 from backend.services.fuel_service import FuelService
+from backend.services.vessel_type_service import requires_dredging_data
 from backend.tests.support import SqliteTestCase, dec
 from backend.utils.time import now_ist
 
@@ -62,6 +64,34 @@ class LatestShiftTest(SqliteTestCase):
         rows = list_latest_vessel_shifts(db=self.db, current_user=None)
         self.assertEqual(rows[0]["vessel_id"], vessel)
         self.assertIsNone(rows[0]["shift_id"])
+
+
+
+class DredgingDataRuleTest(SqliteTestCase):
+    def add_type(self, name, flag):
+        self.db.add(VesselType(name=name, is_active=True, requires_dredging_data=flag))
+        self.db.flush()
+
+    def test_unset_flag_keeps_the_old_name_rule(self):
+        self.add_type("Dredger", None)
+        self.add_type("Tanker", None)
+        self.assertTrue(requires_dredging_data(self.db, "Dredger"))
+        self.assertFalse(requires_dredging_data(self.db, "Tanker"))
+        # A type text with no row in the list behaves as before too.
+        self.assertFalse(requires_dredging_data(self.db, "Barge"))
+
+    def test_flag_overrides_the_name(self):
+        self.add_type("Cutter Suction Dredger", True)
+        self.add_type("Dredger", False)
+        self.assertTrue(requires_dredging_data(self.db, "Cutter Suction Dredger"))
+        self.assertFalse(requires_dredging_data(self.db, "Dredger"))
+
+    def test_close_requires_dredging_data_for_flagged_type(self):
+        self.add_type("Cutter", True)
+        vessel = self.make_vessel(vessel_type="Cutter")
+        shift = FuelService.establish_initial_opening_fuel(self.db, vessel, date(2026, 12, 1), dec(100), 1)
+        with self.assertRaisesRegex(ValueError, "advancement is required"):
+            FuelService.close_shift(self.db, shift.id, 1)
 
 
 if __name__ == "__main__":

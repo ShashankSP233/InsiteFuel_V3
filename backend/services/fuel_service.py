@@ -9,12 +9,13 @@ from backend.models.fuel import (
     FuelTransaction,
     FuelTransactionType,
 )
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftName, ShiftStatus
 from backend.models.vessel import Vessel
 from backend.models.transfer import FuelTransfer, TransferStatus
 from backend.models.transfer_attachment import TransferAttachment
 from backend.services import ledger
 from backend.services.audit_service import AuditService
+from backend.services.vessel_type_service import requires_dredging_data
 from backend.utils.time import now_ist
 from backend.models.sounding import Sounding
 
@@ -79,7 +80,7 @@ class FuelService:
     @staticmethod
     def _shift_rank(shift_name) -> int:
         """MORNING sorts before EVENING within the same date."""
-        return 1 if getattr(shift_name, "value", shift_name) == "EVENING" else 0
+        return 1 if getattr(shift_name, "value", shift_name) == ShiftName.EVENING else 0
 
     @staticmethod
     def shift_order_key(shift) -> tuple:
@@ -104,7 +105,7 @@ class FuelService:
             later.append(
                 and_(
                     Shift.shift_date == shift.shift_date,
-                    Shift.shift_name == "EVENING",
+                    Shift.shift_name == ShiftName.EVENING,
                 )
             )
         return (
@@ -124,7 +125,7 @@ class FuelService:
             later.append(
                 and_(
                     Shift.shift_date == shift.shift_date,
-                    Shift.shift_name == "EVENING",
+                    Shift.shift_name == ShiftName.EVENING,
                 )
             )
         return db.scalar(
@@ -132,7 +133,7 @@ class FuelService:
             .where(Shift.vessel_id == shift.vessel_id, or_(*later))
             .order_by(
                 Shift.shift_date.asc(),
-                case((Shift.shift_name == "EVENING", 1), else_=0).asc(),
+                FuelService.shift_rank_expression().asc(),
                 Shift.id.asc(),
             )
             .limit(1)
@@ -189,7 +190,7 @@ class FuelService:
     @staticmethod
     def shift_rank_expression():
         """SQL ordering for shift names: MORNING (0) before EVENING (1)."""
-        return case((Shift.shift_name == "EVENING", 1), else_=0)
+        return case((Shift.shift_name == ShiftName.EVENING, 1), else_=0)
 
     @staticmethod
     def get_or_create_shift(
@@ -216,7 +217,7 @@ class FuelService:
         """
 
         shift_name = shift_name.upper()
-        if shift_name not in ("MORNING", "EVENING"):
+        if shift_name not in (ShiftName.MORNING, ShiftName.EVENING):
             raise ValueError(
                 "shift_name must be either MORNING or EVENING."
             )
@@ -246,16 +247,16 @@ class FuelService:
         # 2. Shifts that come before the new one in the chain
         # ---------------------------------------------------------
         earlier = [Shift.shift_date < shift_date]
-        if shift_name == "EVENING":
+        if shift_name == ShiftName.EVENING:
             earlier.append(
                 and_(
                     Shift.shift_date == shift_date,
-                    Shift.shift_name == "MORNING",
+                    Shift.shift_name == ShiftName.MORNING,
                 )
             )
         latest_first = (
             Shift.shift_date.desc(),
-            case((Shift.shift_name == "EVENING", 1), else_=0).desc(),
+            FuelService.shift_rank_expression().desc(),
             Shift.id.desc(),
         )
 
@@ -267,7 +268,7 @@ class FuelService:
             .where(
                 Shift.vessel_id == vessel_id,
                 or_(*earlier),
-                Shift.status == "OPEN",
+                Shift.status == ShiftStatus.OPEN,
             )
             .order_by(*latest_first)
             .limit(1)
@@ -312,7 +313,7 @@ class FuelService:
             shift_date=shift_date,
             shift_name=shift_name,
             opening_fuel=previous_shift.calculated_closing_fuel,
-            status="OPEN",
+            status=ShiftStatus.OPEN,
         )
 
         db.add(shift)
@@ -364,7 +365,7 @@ class FuelService:
             select(Shift).where(
                 Shift.vessel_id == vessel_id,
                 Shift.shift_date == shift_date,
-                Shift.shift_name == "MORNING",
+                Shift.shift_name == ShiftName.MORNING,
             )
         )
 
@@ -393,9 +394,9 @@ class FuelService:
         shift = Shift(
             vessel_id=vessel_id,
             shift_date=shift_date,
-            shift_name="MORNING",
+            shift_name=ShiftName.MORNING,
             opening_fuel=opening_fuel,
-            status="OPEN",
+            status=ShiftStatus.OPEN,
         )
 
         db.add(shift)
@@ -642,7 +643,7 @@ class FuelService:
             created_by_user_id=created_by_user_id,
         )
 
-        if shift.status != "OPEN" and not allow_closed_shift:
+        if shift.status != ShiftStatus.OPEN and not allow_closed_shift:
             raise ValueError(
                 "Fuel transactions cannot be added to a closed shift."
             )
@@ -775,7 +776,7 @@ class FuelService:
 
         if transaction.shift_id != shift.id or transaction.vessel_id != shift.vessel_id:
             raise ValueError("Receipt changed its shift or vessel while being corrected.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Receipts can only be corrected on an OPEN shift.")
         if shift.vessel_id != transaction.vessel_id:
             raise ValueError("Receipt vessel does not match its shift.")
@@ -1015,7 +1016,7 @@ class FuelService:
         FuelService.lock_vessels(db, [shift_hint.vessel_id])
         shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Production data can only be updated for an OPEN shift."
             )
@@ -1097,12 +1098,12 @@ class FuelService:
         FuelService.lock_vessels(db, [shift_hint.vessel_id])
         shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
 
-        if shift.status == "CLOSED":
+        if shift.status == ShiftStatus.CLOSED:
             return shift
 
         waived: list[str] = []
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 f"Shift cannot be closed from status '{shift.status}'."
             )
@@ -1111,17 +1112,17 @@ class FuelService:
             raise ValueError("Close reason is required.")
 
         vessel = db.get(Vessel, shift.vessel_id)
-        if vessel is not None and vessel.vessel_type == "Dredger":
+        if vessel is not None and requires_dredging_data(db, vessel.vessel_type):
             if shift.advancement_m is None:
                 if not system_close:
                     raise ValueError(
-                        "Shift cannot be closed: advancement is required for Dredgers."
+                        f"Shift cannot be closed: advancement is required for {vessel.vessel_type} vessels."
                     )
                 waived.append("advancement")
             if shift.dredging_hours is None:
                 if not system_close:
                     raise ValueError(
-                        "Shift cannot be closed: dredging hours are required for Dredgers."
+                        f"Shift cannot be closed: dredging hours are required for {vessel.vessel_type} vessels."
                     )
                 waived.append("dredging_hours")
 
@@ -1191,7 +1192,7 @@ class FuelService:
         # Close the shift
         # ---------------------------------------------------------
 
-        shift.status = "CLOSED"
+        shift.status = ShiftStatus.CLOSED
         shift.closed_at = now_ist()
         shift.close_source = "AUTO_IOT" if system_close else "MANUAL"
 
@@ -1204,7 +1205,7 @@ class FuelService:
             entity="shifts",
             entity_id=shift.id,
             old_values={
-                "status": "OPEN",
+                "status": ShiftStatus.OPEN,
                 "calculated_closing_fuel": (
                     str(shift.calculated_closing_fuel)
                     if shift.calculated_closing_fuel is not None
@@ -1246,7 +1247,7 @@ class FuelService:
         FuelService.lock_vessels(db, [shift_hint.vessel_id])
         shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
 
-        if shift.status != "CLOSED":
+        if shift.status != ShiftStatus.CLOSED:
             raise ValueError(
                 f"Shift cannot be reopened from status '{shift.status}'."
             )
@@ -1264,7 +1265,7 @@ class FuelService:
             ),
         }
 
-        shift.status = "OPEN"
+        shift.status = ShiftStatus.OPEN
         shift.closed_at = None
         # Once a person has reopened the shift, the IoT auto-close must not
         # take it back; it is closed manually again.
@@ -1442,7 +1443,7 @@ class FuelService:
         )
         if shift is None:
             raise ValueError("Shift not found.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Opening fuel can only be corrected on an OPEN shift.")
         if new_opening_fuel < 0:
             raise ValueError("Opening fuel cannot be negative.")
@@ -1601,7 +1602,7 @@ class FuelService:
                 "Adjustment has an invalid direction."
             )
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Adjustments can only be corrected on an OPEN shift."
             )

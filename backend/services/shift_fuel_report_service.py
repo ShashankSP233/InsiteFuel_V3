@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import case, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models.engine import EngineEvent
@@ -13,6 +13,7 @@ from backend.models.shift import Shift
 from backend.models.transfer import FuelTransfer
 from backend.models.vessel import Vessel
 from backend.services import ledger
+from backend.services.fuel_service import FuelService
 from backend.services.transfer_ledger import net_transfer_lines
 
 
@@ -53,11 +54,7 @@ class ShiftFuelReportService:
             .order_by(
                 Shift.shift_date.asc(),
                 Vessel.name.asc(),
-                case(
-                    (Shift.shift_name == "MORNING", 0),
-                    (Shift.shift_name == "EVENING", 1),
-                    else_=2,
-                ),
+                FuelService.shift_rank_expression(),
                 Shift.id.asc(),
             )
         )

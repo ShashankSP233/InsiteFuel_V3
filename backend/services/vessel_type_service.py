@@ -6,6 +6,26 @@ from backend.models.vessel_type import VesselType
 from backend.services.audit_service import AuditService
 
 
+LEGACY_DREDGER_TYPE = "Dredger"
+
+
+def effective_requires_dredging_data(name: str | None, flag: bool | None) -> bool:
+    """A type's own setting, or the old name rule when it was never set."""
+    if flag is not None:
+        return flag
+    return name == LEGACY_DREDGER_TYPE
+
+
+def requires_dredging_data(db: Session, vessel_type_name: str | None) -> bool:
+    """Whether shifts of a vessel of this type need advancement and dredging hours."""
+    if not vessel_type_name:
+        return False
+    flag = db.scalar(
+        select(VesselType.requires_dredging_data).where(VesselType.name == vessel_type_name)
+    )
+    return effective_requires_dredging_data(vessel_type_name, flag)
+
+
 def list_vessel_types(db: Session) -> list[dict]:
     counts = dict(
         db.execute(
@@ -19,6 +39,9 @@ def list_vessel_types(db: Session) -> list[dict]:
             "id": row.id,
             "name": row.name,
             "is_active": row.is_active,
+            "requires_dredging_data": effective_requires_dredging_data(
+                row.name, row.requires_dredging_data
+            ),
             "vessel_count": counts.get(row.name, 0),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
@@ -43,6 +66,7 @@ def create_vessel_type(
     db: Session,
     *,
     name: str,
+    requires_dredging_data: bool | None = None,
     created_by_user_id: int | None = None,
 ) -> VesselType:
     name = " ".join(name.split())
@@ -52,7 +76,7 @@ def create_vessel_type(
     if get_vessel_type_by_name(db, name) is not None:
         raise ValueError(f"Vessel type '{name}' already exists.")
 
-    row = VesselType(name=name, is_active=True)
+    row = VesselType(name=name, is_active=True, requires_dredging_data=requires_dredging_data)
     db.add(row)
     db.flush()
 
@@ -62,7 +86,34 @@ def create_vessel_type(
         action="CREATE_VESSEL_TYPE",
         entity="vessel_types",
         entity_id=row.id,
-        new_values={"name": row.name, "is_active": row.is_active},
+        new_values={
+            "name": row.name,
+            "is_active": row.is_active,
+            "requires_dredging_data": row.requires_dredging_data,
+        },
+    )
+    return row
+
+
+def set_vessel_type_dredging_data(
+    db: Session,
+    row: VesselType,
+    *,
+    requires_dredging_data: bool,
+    updated_by_user_id: int | None = None,
+) -> VesselType:
+    old = effective_requires_dredging_data(row.name, row.requires_dredging_data)
+    row.requires_dredging_data = requires_dredging_data
+    db.flush()
+
+    AuditService.log(
+        db=db,
+        user_id=updated_by_user_id,
+        action="UPDATE_VESSEL_TYPE",
+        entity="vessel_types",
+        entity_id=row.id,
+        old_values={"requires_dredging_data": old},
+        new_values={"requires_dredging_data": requires_dredging_data},
     )
     return row
 

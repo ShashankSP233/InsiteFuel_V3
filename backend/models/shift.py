@@ -1,11 +1,26 @@
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 
 from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base
 from backend.utils.time import now_ist
+
+
+class ShiftStatus(StrEnum):
+    """Stored in shifts.status. A StrEnum compares equal to the stored text."""
+
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+
+
+class ShiftName(StrEnum):
+    """Stored in shifts.shift_name. A day has a MORNING then an EVENING shift."""
+
+    MORNING = "MORNING"
+    EVENING = "EVENING"
 
 
 class Shift(Base):
@@ -60,7 +75,7 @@ class Shift(Base):
     status: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
-        default="OPEN",
+        default=ShiftStatus.OPEN.value,
     )
 
     created_at: Mapped[datetime] = mapped_column(

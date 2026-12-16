@@ -4,6 +4,7 @@ import math
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from backend.models.shift import ShiftStatus
 from backend.database import get_db
 from backend.dependencies import get_current_user, require_roles
 from backend.models.user import User, UserRole
@@ -137,7 +138,7 @@ def get_fuel_dashboard(
 
     submitted_count = sum(
         1 for row in rows
-        if row["status"] != "OPEN"
+        if row["status"] != ShiftStatus.OPEN
     )
 
     return FuelDashboardResponse(

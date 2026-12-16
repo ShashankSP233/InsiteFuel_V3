@@ -1053,11 +1053,20 @@ async function startNextShift() {
   }
 }
 
+// Whether a vessel's shifts need advancement and dredging hours before they
+// close. Mirrors the server: the type's own setting, else the type named
+// "Dredger" (the rule before the setting existed).
+function vesselNeedsDredgingData(vessel) {
+  if (!vessel) return false;
+  const type = vesselTypes.find((t) => t.name === vessel.vessel_type);
+  return type ? Boolean(type.requires_dredging_data) : vessel.vessel_type === "Dredger";
+}
+
 // Dredger-only fields, and "Set initial opening" only for a vessel with no
 // shifts yet. ``latestRows`` (from /latest-shifts) is optional.
 async function updateShiftFormForVessel(latestRows = null) {
   const vessel = vessels.find((v) => Number(v.id) === n($("shiftVessel").value));
-  const isDredger = vessel?.vessel_type === "Dredger";
+  const isDredger = vesselNeedsDredgingData(vessel);
   document.querySelectorAll("#shift .dredger-field").forEach((el) => el.classList.toggle("hidden", !isDredger));
   const button = $("initialOpeningButton");
   if (!vessel) {
@@ -4614,10 +4623,14 @@ function renderMasters() {
   // -----------------------------
   table(
     "vesselTypesList",
-    ["Type", "Vessels using it", "Status"],
+    ["Type", "Vessels using it", "Advancement & dredging hours at close", "Status"],
     vesselTypes.map((x) => [
       esc(x.name),
       x.vessel_count,
+      `<button class="btn btn-sm" type="button"
+        onclick="toggleVesselTypeDredgingData(${x.id}, ${Boolean(x.requires_dredging_data)})">
+        ${x.requires_dredging_data ? "Required" : "Not required"}
+      </button>`,
       `<button
         class="btn btn-sm ${x.is_active ? "btn-success" : "btn-danger"}"
         onclick="toggleVesselTypeActive(${x.id}, ${x.is_active})">
@@ -5015,6 +5028,25 @@ async function toggleVesselTypeActive(id, currentlyActive) {
       body: JSON.stringify({ is_active: !currentlyActive }),
     });
     message(`Vessel type "${type.name}" is now ${currentlyActive ? "inactive" : "active"}.`, "success");
+    await loadMaster();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+async function toggleVesselTypeDredgingData(id, currentlyRequired) {
+  const type = vesselTypes.find((x) => Number(x.id) === Number(id));
+  if (!type) return;
+  const question = currentlyRequired
+    ? `Stop requiring advancement and dredging hours when closing shifts of "${type.name}" vessels?`
+    : `Require advancement and dredging hours before closing shifts of "${type.name}" vessels?`;
+  if (!await uiConfirm(`${question}\n\nThis applies to shifts closed from now on; closed shifts are not changed.`)) return;
+  try {
+    await api(`/api/vessel-types/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ requires_dredging_data: !currentlyRequired }),
+    });
+    message(`"${type.name}": advancement and dredging hours are now ${currentlyRequired ? "optional" : "required"} at shift close.`, "success");
     await loadMaster();
   } catch (e) {
     message(e.message, "error");

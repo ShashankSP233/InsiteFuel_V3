@@ -1,5 +1,5 @@
 from datetime import date
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftName, ShiftStatus
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
@@ -128,7 +128,7 @@ def list_admin_shifts(
             detail="From date cannot be after to date.",
         )
 
-    if shift_status and shift_status.upper() not in {"OPEN", "CLOSED"}:
+    if shift_status and shift_status.upper() not in {ShiftStatus.OPEN, ShiftStatus.CLOSED}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Shift status must be OPEN or CLOSED.",
@@ -143,7 +143,7 @@ def list_admin_shifts(
         statement = statement.where(Shift.vessel_id == vessel_id)
     if shift_name:
         normalized_name = shift_name.upper()
-        if normalized_name not in {"MORNING", "EVENING"}:
+        if normalized_name not in {ShiftName.MORNING, ShiftName.EVENING}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Shift name must be MORNING or EVENING.",
@@ -522,7 +522,7 @@ def admin_correct_adjustment(
         shift = db.get(Shift, transaction.shift_id)
         if shift is None:
             raise ValueError("Shift associated with adjustment was not found.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Adjustments can only be corrected on an OPEN shift.")
 
         return FuelService.correct_adjustment(

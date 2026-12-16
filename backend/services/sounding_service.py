@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.models.attachment import Attachment
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftStatus
 from backend.models.sounding import Sounding
 from backend.services.audit_service import AuditService
 from backend.config import settings
@@ -52,7 +52,7 @@ class SoundingService:
         if shift is None:
             raise ValueError("Shift not found.")
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Sounding can only be submitted for an open shift."
             )
@@ -135,7 +135,7 @@ class SoundingService:
         )
         if shift is None:
             raise ValueError("Shift not found.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Soundings can only be changed on an OPEN shift.")
         return shift
 

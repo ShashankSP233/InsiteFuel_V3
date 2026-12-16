@@ -16,6 +16,7 @@ from reportlab.platypus import (
     Paragraph,
 )
 
+from backend.models.shift import ShiftName
 from backend.services.dashboard_service import DashboardService
 
 
@@ -98,7 +99,7 @@ class ExportService:
                 shift_name=shift_name,
             )
 
-        shift_order = {"MORNING": 0, "EVENING": 1}
+        shift_order = {ShiftName.MORNING: 0, ShiftName.EVENING: 1}
         rows.sort(
             key=lambda row: (
                 row["shift_date"],

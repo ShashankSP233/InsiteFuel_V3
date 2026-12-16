@@ -7,7 +7,7 @@ from sqlalchemy import select
 from backend.models.engine import EngineEvent
 from backend.models.equipment import Equipment
 from backend.models.fuel import FuelTransaction, FuelTransactionType
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftStatus
 from backend.services import ledger
 from backend.services.fuel_service import FuelService
 from backend.services.audit_service import AuditService
@@ -89,7 +89,7 @@ class EngineService:
         if not shift:
             raise ValueError("Shift not found")
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Engine events can only be added to an OPEN shift")
 
         has_later_shift = FuelService.has_later_shift(db, shift)
@@ -190,7 +190,7 @@ class EngineService:
         shift = db.get(Shift, shift_id)
         if shift is None:
             raise ValueError("Shift not found")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Engine events can only be changed on an OPEN shift")
         return shift
 

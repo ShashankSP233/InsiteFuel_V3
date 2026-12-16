@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models.fuel import FuelTransaction, FuelTransactionType
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftStatus
 from backend.models.transfer import FuelTransfer, TransferStatus
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
@@ -198,12 +198,12 @@ class TransferService:
             )
 
         # Transfers must be initiated against open shifts.
-        if from_shift.status != "OPEN":
+        if from_shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Source shift is closed."
             )
 
-        if to_shift.status != "OPEN":
+        if to_shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Destination shift is closed."
             )
@@ -279,7 +279,7 @@ class TransferService:
                 "Destination shift does not belong to the destination vessel."
             )
 
-        if to_shift.status != "OPEN":
+        if to_shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Destination shift is closed."
             )

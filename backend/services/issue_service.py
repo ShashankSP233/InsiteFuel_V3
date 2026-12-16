@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.fuel import FuelTransaction, FuelTransactionType
 from backend.models.issue import FuelIssue, IssueStatus
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftName, ShiftStatus
 from backend.models.vessel import Vessel
 from backend.services.audit_service import AuditService
 from backend.services.fuel_service import FuelService
@@ -22,7 +22,7 @@ class IssueService:
             raise ValueError("Source vessel not found or inactive.")
         if shift is None or shift.vessel_id != vessel_id:
             raise ValueError("Selected shift does not belong to the source vessel.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Fuel can only be issued from an open shift.")
         receiver = receiving_vessel.strip()
         if not receiver:
@@ -84,7 +84,7 @@ class IssueService:
             if existing is None:
                 FuelService.add_transaction(
                     db=db, vessel_id=issue.vessel_id, shift_date=shift.shift_date,
-                    shift_name=shift.shift_name or "MORNING",
+                    shift_name=shift.shift_name or ShiftName.MORNING,
                     transaction_type=FuelTransactionType.ISSUE_OUT,
                     quantity=quantity, created_by_user_id=reviewer_id,
                     reference_type="FUEL_ISSUE", reference_id=issue.id,
