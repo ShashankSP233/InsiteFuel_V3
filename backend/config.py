@@ -1,9 +1,12 @@
 import logging
+from pathlib import Path
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Settings are read from INSITEFUEL_-prefixed environment variables or .env
 # keys. A few early .env files used unprefixed names; those are still
@@ -44,6 +47,11 @@ class Settings(BaseSettings):
     # Soundings for a shift date are due at this IST time on the next day.
     sounding_deadline_hour: int = Field(6, ge=0, le=23)
     sounding_deadline_minute: int = Field(0, ge=0, le=59)
+
+    # Uploaded attachments live in <storage_dir>/attachments and backups in
+    # <storage_dir>/backups. Defaults to the project's storage folder, where
+    # they have always been, wherever the server is started from.
+    storage_dir: Path = PROJECT_ROOT / "storage"
 
     bootstrap_admin_username: str = "admin"
     bootstrap_admin_password: str = "ChangeMe@2026!"

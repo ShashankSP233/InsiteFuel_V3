@@ -10,8 +10,8 @@ from urllib.parse import urlparse
 from backend.config import settings
 
 
-BACKUP_DIR = Path("storage/backups")
-ATTACHMENTS_DIR = Path("storage/attachments")
+BACKUP_DIR = settings.storage_dir / "backups"
+ATTACHMENTS_DIR = settings.storage_dir / "attachments"
 
 
 class BackupService:

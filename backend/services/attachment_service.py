@@ -4,11 +4,27 @@ from uuid import uuid4
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
+from backend.config import settings
 from backend.models.attachment import Attachment
 from backend.services.audit_service import AuditService
 
 
-ATTACHMENT_STORAGE_DIR = Path("storage/attachments")
+ATTACHMENT_STORAGE_DIR = settings.storage_dir / "attachments"
+# The form stored in attachments.storage_path, kept for every new row.
+_STORED_PATH_PREFIX = Path("storage") / "attachments"
+
+
+def attachment_file_path(attachment: Attachment) -> Path:
+    """Where an attachment's file is on disk.
+
+    An absolute storage_path is used as it is. The relative form stored
+    since the start (storage/attachments/<file>) is found by its stored
+    filename inside the configured storage folder.
+    """
+    stored = Path(attachment.storage_path)
+    if stored.is_absolute():
+        return stored
+    return ATTACHMENT_STORAGE_DIR / attachment.stored_filename
 
 ALLOWED_CONTENT_TYPES = {
     "image/jpeg",
@@ -82,7 +98,7 @@ class AttachmentService:
         attachment = Attachment(
             original_filename=original_filename,
             stored_filename=stored_filename,
-            storage_path=str(storage_path),
+            storage_path=str(_STORED_PATH_PREFIX / stored_filename),
             content_type=file.content_type,
             file_size=file_size,
             uploaded_by_user_id=uploaded_by_user_id,
@@ -169,7 +185,7 @@ class AttachmentService:
             },
         )
 
-        storage_path = Path(attachment.storage_path)
+        storage_path = attachment_file_path(attachment)
         db.delete(attachment)
         db.flush()
         return storage_path

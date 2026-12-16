@@ -173,5 +173,17 @@ class BusinessRuleErrorHandlerTest(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
 
 
+class AttachmentPathTest(unittest.TestCase):
+    def test_stored_relative_path_resolves_inside_the_storage_folder(self):
+        from types import SimpleNamespace
+
+        from backend.config import settings
+        from backend.services.attachment_service import attachment_file_path
+
+        stored = SimpleNamespace(storage_path="storage\\attachments\\abc.pdf", stored_filename="abc.pdf")
+        self.assertEqual(attachment_file_path(stored), settings.storage_dir / "attachments" / "abc.pdf")
+        self.assertTrue(attachment_file_path(stored).is_absolute(), "independent of the working directory")
+
+
 if __name__ == "__main__":
     unittest.main()

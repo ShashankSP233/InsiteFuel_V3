@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from backend.database import get_db
 from backend.dependencies import get_current_user, require_roles
 from backend.models.user import User, UserRole
-from backend.services.attachment_service import AttachmentService
+from backend.services.attachment_service import AttachmentService, attachment_file_path
 
 router = APIRouter(
     prefix="/api/attachments",
@@ -99,7 +99,7 @@ def download_attachment(
         )
 
     return FileResponse(
-        path=attachment.storage_path,
+        path=attachment_file_path(attachment),
         media_type=attachment.content_type,
         filename=attachment.original_filename,
     )

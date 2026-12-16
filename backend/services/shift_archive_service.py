@@ -18,6 +18,7 @@ from backend.models.transfer import FuelTransfer
 from backend.models.transfer_attachment import TransferAttachment
 from backend.models.vessel import Vessel
 from backend.services.shift_fuel_report_service import ShiftFuelReportService
+from backend.services.attachment_service import attachment_file_path
 
 
 SHIFT_DETAIL_COLUMNS = [
@@ -223,7 +224,7 @@ class ShiftArchiveService:
                 key = (shift_id, attachment.id)
                 if shift_id not in shift_paths or key in written_attachments:
                     return
-                attachment_path = Path(attachment.storage_path)
+                attachment_path = attachment_file_path(attachment)
                 content = attachment_path.read_bytes()
                 filename = ShiftArchiveService._safe_component(
                     attachment.original_filename,
