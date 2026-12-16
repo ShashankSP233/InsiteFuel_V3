@@ -132,6 +132,27 @@ async function showPage(page, { load = true } = {}) {
   }
 }
 
+// Navigation layout ("top" bar or "side" bar) is a per-browser preference.
+const NAV_LAYOUT_KEY = "insitefuel.navLayout";
+
+function applyNavLayout(layout) {
+  const top = layout !== "side";
+  document.body.classList.toggle("nav-top", top);
+  document.body.classList.remove("nav-open");
+  const label = $("layoutToggleLabel");
+  if (label) label.textContent = top ? "Sidebar" : "Top bar";
+  $("layoutToggleIcon")?.setAttribute("d", top ? "M9 3v18" : "M3 9h18");
+  $("layoutToggle")?.setAttribute("title", top ? "Show navigation as a sidebar" : "Show navigation as a top bar");
+}
+
+function toggleNavLayout() {
+  const next = document.body.classList.contains("nav-top") ? "side" : "top";
+  localStorage.setItem(NAV_LAYOUT_KEY, next);
+  applyNavLayout(next);
+}
+
+applyNavLayout(localStorage.getItem(NAV_LAYOUT_KEY) || "top");
+
 function toggleSidebar(force) {
   const open = force ?? !document.body.classList.contains("nav-open");
   document.body.classList.toggle("nav-open", open);
