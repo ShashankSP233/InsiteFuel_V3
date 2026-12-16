@@ -1,1669 +1,440 @@
 # InsiteFuel V3
 
-**InsiteFuel V3** is a web-based fuel management and operational tracking system built around a **Project → Site → Vessel** hierarchy.
+InsiteFuel records fuel on marine vessels shift by shift: fuel received,
+engine running, transfers between vessels, fuel issued to vessels the system
+does not track, and soundings. Every shift's closing fuel is calculated from
+an append-only ledger, and every change is audited.
 
-It provides a centralized interface for managing sites and vessels, recording fuel activity, handling fuel transfers, collecting soundings, tracking shift-level operational data, and maintaining an auditable workflow around fuel operations.
+It runs on an internal Windows server: **FastAPI** and **Uvicorn** (Python),
+**PostgreSQL** with **SQLAlchemy** and **Alembic**, a plain HTML/JavaScript
+frontend, and **PM2** to keep it running.
 
-The application is designed for deployment on an internal Windows server and uses **FastAPI**, **PostgreSQL**, **SQLAlchemy**, **Alembic**, **Uvicorn**, and **PM2**.
+Installing a server from scratch is covered step by step in
+[setup.md](setup.md). This README explains how the app works, how to run and
+update it, and the rules to keep when changing it.
 
----
+## Contents
 
-## Table of Contents
-
-- [Overview](#overview)
-- [Key Concepts](#key-concepts)
-- [Core Features](#core-features)
-- [Application Architecture](#application-architecture)
-- [Project Structure](#project-structure)
-- [Technology Stack](#technology-stack)
-- [Database](#database)
-- [Shift Management](#shift-management)
-- [Admin Shift Archive](#admin-shift-archive)
-- [Fuel Management](#fuel-management)
-- [Fuel Transfers](#fuel-transfers)
-- [Transfer Notes](#transfer-notes)
-- [Soundings](#soundings)
-- [Advancement and Dredging Hours](#advancement-and-dredging-hours)
-- [Attachments](#attachments)
-- [Audit Trail](#audit-trail)
-- [Frontend](#frontend)
-- [Backend](#backend)
-- [Authentication and Users](#authentication-and-users)
-- [Migrations](#migrations)
+- [How the data is organised](#how-the-data-is-organised)
+- [Roles](#roles)
+- [Shifts](#shifts)
+- [The fuel ledger](#the-fuel-ledger)
+- [Transfers and fuel issues](#transfers-and-fuel-issues)
+- [Soundings, transfer notes and attachments](#soundings-transfer-notes-and-attachments)
+- [IoT integration](#iot-integration)
+- [Dashboard low-fuel alert](#dashboard-low-fuel-alert)
+- [Audit log](#audit-log)
+- [Sign-in and security](#sign-in-and-security)
+- [Project layout](#project-layout)
 - [Configuration](#configuration)
-- [Running Locally](#running-locally)
-- [Windows Server Deployment](#windows-server-deployment)
-- [PM2](#pm2)
-- [Application URL](#application-url)
-- [Updating the Server](#updating-the-server)
-- [Database Backups](#database-backups)
+- [Running locally](#running-locally)
+- [Tests](#tests)
+- [Migrations](#migrations)
+- [Server deployment and updates](#server-deployment-and-updates)
+- [Backups and restore](#backups-and-restore)
 - [Troubleshooting](#troubleshooting)
-- [Development Guidelines](#development-guidelines)
-- [Important Design Rules](#important-design-rules)
-- [Future Development](#future-development)
+- [Rules for changing the app](#rules-for-changing-the-app)
 
 ---
 
-# Overview
-
-InsiteFuel V3 is intended to provide a structured system for managing fuel operations across marine projects.
-
-The central hierarchy is:
+## How the data is organised
 
 ```text
 Project
-   │
-   └── Site
-        │
-        └── Vessel
-             │
-             └── Shifts
+└── Site                 a working location within the project
+    └── Vessel           has a vessel type and equipment (engines)
+        └── Shift        MORNING or EVENING on a date
+            ├── fuel ledger rows (received, engine use, transfers, issues, adjustments)
+            ├── soundings (photos of tank readings)
+            ├── attachments (bills, transfer notes)
+            └── advancement (m) and dredging hours, for dredging vessels
+```
+
+A vessel always belongs to a project and may be placed at one of that
+project's sites. A site cannot be moved to another project while vessels are
+on it.
+
+Users other than administrators are assigned to projects and only see those
+projects' vessels and records.
+
+## Roles
+
+There are three roles. Administrators can do everything.
+
+| Role | Can |
+| --- | --- |
+| **Operator** | Start or continue a shift; record fuel received and engine running; upload bills, transfer notes and sounding photos; enter advancement and dredging hours; close the shift. Start a transfer, confirm receiving one, and request a fuel issue. Correct or delete their **own** entries while the shift is open and is the vessel's latest. |
+| **Manager** | Everything an operator can, plus: approve or reject transfers and fuel issues; set a vessel's first opening fuel; add fuel adjustments; change opening fuel when no later shift exists; manage projects, sites, vessels, equipment and low-fuel levels; see the dashboard, reports, charts, production and soundings pages. |
+| **Administrator** | Everything, plus: Shift management (correct any record on any shift, reopen and close shifts, with a preview of the effect on later shifts), voiding transfers, vessel types, the audit log, users and backups, and the IoT inbox. |
+
+The backend enforces these rules; hiding a button in the UI is never the
+only check.
+
+## Shifts
+
+- Each vessel has a chain of shifts: a date's MORNING, then its EVENING, then
+  the next date's MORNING. Days may be skipped.
+- **Start / continue shift** opens the vessel's open shift, or starts the
+  next one in the chain with the previous closing fuel carried forward as the
+  opening. A vessel's very first shift is set up by a manager with **Set
+  initial opening**.
+- A shift cannot be created for a date after today (IST).
+- Fuel entries are only possible on the vessel's latest shift. Changing an
+  earlier shift would change every later balance, so that goes through Shift
+  management (administrators), which shows the effect first.
+
+### Closing a shift
+
+The shift screen lists what closing still needs, above the Close button. The
+same rules are enforced when closing (`FuelService.close_checks`):
+
+1. **Dredging data:** for vessel types that need it, advancement and dredging
+   hours must be entered (see below).
+2. **At least one sounding.**
+3. **Closing fuel is not negative.**
+4. **Transfer notes:** every *approved* transfer on the shift, in or out,
+   has at least one transfer note.
+
+Pending transfers and fuel issues do **not** block closing.
+
+**Which vessel types need dredging data** is set per type by an
+administrator in Masters → Vessel types (column "Advancement & dredging
+hours at close"). For a type where it has never been
+set, only the type named exactly `Dredger` needs it, which was the rule
+before the setting existed.
+
+### Closed shifts can still change
+
+A closed shift's balance can change afterwards, always with an audit entry:
+
+- a transfer or fuel issue on it is approved later,
+- an administrator corrects a record in Shift management, or
+- a transfer is voided.
+
+When that happens, the opening and closing fuel of every later shift of the
+vessel is recalculated ("reconciled") so the chain stays continuous.
+Administrators can also reopen a shift.
+
+## The fuel ledger
+
+All fuel movements are rows in `fuel_transactions`: `RECEIPT`,
+`ENGINE_CONSUMPTION`, `TRANSFER_IN`, `TRANSFER_OUT`, `ISSUE_OUT` and
+`ADJUSTMENT` (IN or OUT).
+
+```text
+closing = opening + received + transfer in + adjustments in
+                  − engine use − transfer out − issued out − adjustments out
+```
+
+The ledger is **append-only**. A correction never edits or deletes a row's
+quantity: it adds a *reversal* row (same type and quantity, with
+`reverses_transaction_id` pointing at the original) that cancels it, and a
+new row with the right value. Transfer rows carry `transfer_id`. Balances,
+reports and the dashboard all come from one place,
+`backend/services/ledger.py`.
+
+To check that a change leaves every balance as it was, the snapshot script
+saves and compares every shift's opening and closing fuel:
+
+```powershell
+python -m backend.scripts.ledger_snapshot save before.json
+# ... migrate or change something ...
+python -m backend.scripts.ledger_snapshot save after.json
+python -m backend.scripts.ledger_snapshot compare before.json after.json
+```
+
+## Transfers and fuel issues
+
+**Transfers** move fuel between two tracked vessels:
+
+```text
+INITIATED ──► RECEIVED ──► APPROVED ──► (VOIDED)
                   │
-                  ├── Fuel Activity
-                  ├── Soundings
-                  ├── Attachments
-                  ├── Advancement
-                  └── Dredging Hours
+                  └──────► REJECTED
 ```
 
-The system separates operational entities from workflow and audit information.
+1. An operator on the sending vessel starts the transfer (`INITIATED`).
+2. The receiving vessel confirms the quantity received (`RECEIVED`).
+3. A manager or administrator approves or rejects it. Fuel only moves on
+   **approval**, which posts `TRANSFER_OUT` and `TRANSFER_IN` to the two
+   shifts.
+4. An administrator can void an approved transfer, which reverses both sides
+   and reconciles later shifts.
 
-The application is designed so that fuel-related operations can be recorded against the correct project, site, vessel, shift, and transfer.
+Older rows may still hold the statuses of the earlier, longer workflow
+(`RECEIVING_CONFIRMED`, `MANAGER_REVIEW`, `BALANCES_UPDATED`); the app treats
+them as `RECEIVED` / `APPROVED`.
 
----
+**Fuel issues** give fuel to a vessel the system does not track:
+`PENDING` → `APPROVED` or `REJECTED`. Anyone may request one; a manager or
+administrator approves it, which posts `ISSUE_OUT` on the source vessel's
+shift, even if that shift is already closed.
 
-# Key Concepts
+## Soundings, transfer notes and attachments
 
-## Project
+- **Soundings** belong to a shift: at least 1 to close it, at most 5. They are
+  due on the day after the shift date at 06:00 IST by default
+  (`INSITEFUEL_SOUNDING_DEADLINE_HOUR` / `_MINUTE`), the same deadline for
+  Morning and Evening.
+- **Transfer notes** belong to a transfer: at most 5. Approval does not need
+  one, but closing a shift with an approved transfer does.
+- **Uploads** are JPEG, PNG, WebP or PDF, up to 10 MB. The type is decided by
+  the file's content, not its name or what the browser says. Files are stored
+  in `<storage>/attachments`.
+- **Shift archive:** administrators can download a zip of chosen vessels'
+  shifts over a date range, with a CSV per shift and its attachments.
 
-A project represents the top-level operational grouping.
+## IoT integration
 
-Projects contain one or more sites.
+On-board sensors can post engine data to `/api/iot` with the shared key in
+`INSITEFUEL_IOT_API_KEY` (empty disables it). Vessels and engines are mapped
+to the vendor's ids in the IoT inbox. Data creates and fills shifts; such a
+shift is closed automatically `INSITEFUEL_IOT_SHIFT_AUTO_CLOSE_HOURS` (11)
+hours after its data arrived.
+
+The automatic close **waives** the sounding and dredging-data requirements,
+since the feed cannot supply them; the audit entry lists what was waived.
+Negative closing fuel and missing transfer notes still block it.
+
+## Dashboard low-fuel alert
+
+A vessel is flagged when its latest closing fuel is at or below its
+effective threshold:
+
+- **Calculated threshold** = 6 × average daily **engine consumption** over
+  the latest 10 calendar days, counting only days with consumption. Fuel
+  received, transfers and issues do not count.
+- **Effective threshold** = the larger of the calculated threshold and the
+  vessel's manual minimum (Masters → Vessels). With no consumption in the 10
+  days, the manual minimum applies.
+
+The dashboard's date range does not affect the threshold.
+
+## Audit log
+
+Every change is written to `audit_logs`: who, what, which record, the values
+before and after, and the reason where one is required. Administrators read
+it on the Audit log page, filtered by type of change, vessel, person and date,
+and each shift in Shift management has its own history. Entries are never
+edited or deleted.
+
+Sign-ins, failed sign-ins and lockouts are recorded too, under the
+**Sign-ins** filter; they are left out of "All activity".
+
+## Sign-in and security
+
+- Sessions last 12 hours and are per browser tab (a new tab signs in again).
+  Expired sessions are removed at start-up and on each sign-in.
+- After 5 failed sign-ins for one username within 15 minutes, that username
+  is refused until the 15 minutes pass; one client address may fail 25 times
+  across usernames. (Settings below. The count is kept in memory, which suits
+  the single server process the app runs as; a restart clears it.)
+- Users change their own password from the account menu; their other
+  sessions are signed out. Administrators reset other users' passwords in
+  Users & backup.
+- Responses send `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`
+  and `Referrer-Policy: same-origin`.
+- On a new installation the first administrator is `admin` with the password
+  from `INSITEFUEL_BOOTSTRAP_ADMIN_PASSWORD` (default `ChangeMe@2026!`).
+  **Change it straight after the first sign-in.**
+
+## Project layout
 
 ```text
-Project
-├── Site A
-├── Site B
-└── Site C
+backend/
+  main.py            FastAPI app (backend.main:app), start-up, error handler
+  config.py          settings, read from .env with the INSITEFUEL_ prefix
+  dependencies.py    sign-in and role checks for routes
+  models/            SQLAlchemy tables
+  schemas/           request and response shapes (Pydantic)
+  routes/            API endpoints: thin, they call services
+  services/          business rules (shifts, ledger, transfers, audit, ...)
+  migrations/        Alembic migrations
+  scripts/           ledger_snapshot.py
+  tests/             unittest suite
+frontend/
+  index.html         the page; every screen is a section in it
+  css/style.css
+  js/core.js         shared state, navigation, dialogs, the API client
+  js/<page>.js       one file per screen (shift, transfers, charts, ...)
+  js/main.js         sign-in, start-up and event wiring
+  vendor/            Chart.js 4.6.3 and the IBM Plex fonts
+storage/             attachments/ and backups/ (not in git)
+start.bat            starts the server on port 8010
+setup.md             server installation guide
 ```
 
----
-
-## Site
-
-A site belongs to a project and represents a specific operational location.
-
-Sites can contain multiple vessels.
-
-```text
-Project A
-│
-├── Site 1
-│   ├── Vessel A
-│   └── Vessel B
-│
-└── Site 2
-    ├── Vessel C
-    └── Vessel D
-```
-
----
-
-## Vessel
-
-A vessel belongs to a site.
-
-Vessels have a vessel type, which is important for certain operational rules.
-
-One important vessel type is:
-
-```text
-Dredger
-```
-
-Dredgers have additional shift-level requirements such as:
-
-- Advancement
-- Dredging hours
-
-These values are required when closing a Dredger shift.
-
----
-
-## Shift
-
-A shift represents an operational period for a vessel.
-
-A shift can contain operational records such as:
-
-- Fuel transactions
-- Soundings
-- Transfer relationships
-- Transfer-related notes
-- Attachments
-- Advancement
-- Dredging hours
-
-Shifts have a lifecycle and must satisfy required validation before they can be closed.
-
----
-
-# Core Features
-
-The current system includes the following major areas:
-
-### Site and Vessel Management
-
-- Project → Site → Vessel hierarchy
-- Site master management
-- Vessel-to-site relationships
-- Vessel type information
-
-### Shift Management
-
-- Shift creation
-- Shift status management
-- Shift-level operational data
-- Shift close validation
-
-### Fuel Management
-
-- Fuel recording
-- Fuel balances
-- Fuel transfers
-- Approval workflow
-- Balance updates
-
-### Soundings
-
-- Shift-specific soundings
-- Image attachment support
-- Minimum and maximum sounding limits
-- Deadline/status tracking
-- Shift-close enforcement
-
-### Transfer Notes
-
-- Notes attached to completed fuel transfers
-- Minimum and maximum note limits
-- Transfer-specific attachment storage
-- Shift-close enforcement
-
-### Operational Data
-
-- Advancement in meters
-- Dredging hours
-- Dredger-specific validation
-
-### Attachments
-
-- Generic attachment handling
-- Shift attachments
-- Transfer attachments
-- Image-based operational records
-
-### Audit
-
-- User/action tracking
-- Entity-level audit records
-- Old/new values for supported updates
-
----
-
-# Application Architecture
-
-The application follows a conventional FastAPI backend + browser frontend architecture.
-
-```text
-                        Client Browser
-                              │
-                              │ HTTP
-                              ▼
-                     FastAPI / Uvicorn
-                              │
-              ┌───────────────┼───────────────┐
-              │               │               │
-              ▼               ▼               ▼
-           Routes          Services         Schemas
-              │               │
-              │               ▼
-              │             Models
-              │               │
-              └───────────────┤
-                              ▼
-                         SQLAlchemy
-                              │
-                              ▼
-                         PostgreSQL
-```
-
-The frontend communicates with the backend through API routes.
-
----
-
-# Technology Stack
-
-## Backend
-
-- Python
-- FastAPI
-- Uvicorn
-- SQLAlchemy
-- Pydantic
-- Pydantic Settings
-- Alembic
-- psycopg
-
-## Database
-
-- PostgreSQL
-
-## Frontend
-
-- HTML
-- CSS
-- JavaScript
-
-## Server Process Management
-
-- PM2
-- Windows
-- `start.bat`
-
----
-
-# Project Structure
-
-The main project structure is:
-
-```text
-InsiteFuel/
-│
-├── backend/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── config.py
-│   ├── database.py
-│   ├── dependencies.py
-│   │
-│   ├── models/
-│   │
-│   ├── routes/
-│   │
-│   ├── schemas/
-│   │
-│   ├── services/
-│   │
-│   ├── migrations/
-│   │
-│   ├── seed/
-│   │
-│   ├── tests/
-│   │
-│   └── utils/
-│
-├── frontend/
-│   ├── index.html
-│   ├── css/
-│   ├── js/          (one script per page; core.js first, main.js last)
-│   └── vendor/      (Chart.js and the IBM Plex fonts, served locally)
-│
-├── storage/
-│
-├── .env
-├── .env.example
-├── .gitignore
-├── alembic.ini
-├── requirements.txt
-├── start.bat
-├── README.md
-└── SETUP.md
-```
-
----
-
-# Backend
-
-The backend entry point is:
-
-```text
-backend/main.py
-```
-
-The FastAPI application object is:
-
-```text
-backend.main:app
-```
-
-This is important when starting Uvicorn.
-
-Correct:
+Services raise `ValueError` with a message written for the user when a
+request breaks a business rule; the app returns it as a 400.
+
+The frontend scripts are plain (classic) scripts sharing one global scope,
+because the page's buttons call functions through inline `onclick`
+handlers. `index.html` loads them in order: `core.js` first, `main.js` last.
+Everything is served locally, so the UI works without internet access. When
+a frontend file changes, bump the `?v=` value on the script and stylesheet
+tags so browsers fetch the new copy. The open page is kept in the URL
+(`/ui/#/transfers`), so refresh and the back button work.
+
+## Configuration
+
+Settings come from `.env` in the project root (copy `.env.example`). Every
+name starts with `INSITEFUEL_` so it cannot clash with other applications on
+the server; do not set a machine-wide `DATABASE_URL` for InsiteFuel. The old
+unprefixed names `DATABASE_URL`, `APP_NAME` and `DEBUG` are still read, with
+a warning in the log.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `INSITEFUEL_DATABASE_URL` | local `insitefuel_v3` | PostgreSQL URL, e.g. `postgresql+psycopg://postgres:PASSWORD@localhost:5432/insitefuel_v3` |
+| `INSITEFUEL_DEBUG` | `false` | |
+| `INSITEFUEL_STORAGE_DIR` | `<project>/storage` | Folder holding `attachments/` and `backups/` |
+| `INSITEFUEL_PG_DUMP_PATH` | `pg_dump` | Full path to `pg_dump` if it is not on PATH |
+| `INSITEFUEL_BACKUP_KEEP` | `30` | Newest backups kept; older ones are deleted (0 keeps all) |
+| `INSITEFUEL_SOUNDING_DEADLINE_HOUR` / `_MINUTE` | `6` / `0` | Sounding deadline, IST, on the day after the shift |
+| `INSITEFUEL_LOGIN_MAX_FAILURES` | `5` | Failed sign-ins per username before a pause |
+| `INSITEFUEL_LOGIN_ADDRESS_FAILURE_FACTOR` | `5` | A client address may fail this many times the above |
+| `INSITEFUEL_LOGIN_WINDOW_MINUTES` | `15` | The window and the pause |
+| `INSITEFUEL_IOT_API_KEY` | empty | Key for IoT data; empty disables it |
+| `INSITEFUEL_IOT_SHIFT_AUTO_CLOSE_HOURS` | `11` | When IoT shifts close automatically |
+| `INSITEFUEL_BOOTSTRAP_ADMIN_USERNAME` / `_PASSWORD` / `_NAME` | `admin` / `ChangeMe@2026!` / System Administrator | First administrator on an empty database |
+
+Times are Indian Standard Time (`Asia/Kolkata`) throughout.
+
+## Running locally
 
 ```powershell
-python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
-```
-
-Incorrect:
-
-```powershell
-python -m uvicorn main:app
-```
-
-The latter assumes that `main.py` exists in the project root.
-
----
-
-# Backend Organization
-
-The backend is separated into several logical areas.
-
-## `backend/routes/`
-
-Contains API route definitions.
-
-Routes are responsible for:
-
-- Receiving HTTP requests
-- Validating request dependencies
-- Calling services
-- Returning responses
-- Translating expected application errors into HTTP responses
-
-Business logic should generally remain in services rather than being duplicated inside routes.
-
----
-
-## `backend/services/`
-
-Contains application/business logic.
-
-Examples of service responsibilities include:
-
-- Shift operations
-- Fuel operations
-- Transfer workflows
-- Sounding operations
-- Attachment handling
-- Audit logging
-
-Services are the preferred location for validation that is part of the application's business rules.
-
----
-
-## `backend/models/`
-
-Contains SQLAlchemy database models.
-
-Models represent persistent database entities and relationships.
-
----
-
-## `backend/schemas/`
-
-Contains Pydantic request and response schemas.
-
-Schemas define the structure of API input/output data.
-
----
-
-## `backend/database.py`
-
-Contains database connection/session configuration.
-
-The application uses SQLAlchemy with PostgreSQL.
-
----
-
-## `backend/config.py`
-
-Contains application settings loaded using Pydantic Settings.
-
-InsiteFuel intentionally uses the `INSITEFUEL_` environment variable prefix.
-
-For example:
-
-```env
-INSITEFUEL_DATABASE_URL=postgresql+psycopg://postgres:password@localhost:5432/insitefuel_v3
-```
-
-This avoids conflicts with global environment variables used by other applications on the same Windows server.
-
----
-
-# Database
-
-The application uses PostgreSQL.
-
-The expected application database is:
-
-```text
-insitefuel_v3
-```
-
-A typical connection string is:
-
-```text
-postgresql+psycopg://postgres:PASSWORD@localhost:5432/insitefuel_v3
-```
-
-The actual password should be stored in `.env`, not in source control.
-
----
-
-# Shift Management
-
-Shifts are central to the operational workflow.
-
-A shift has a status, with `OPEN` being the state in which operational information can be entered or modified.
-
-Certain records and validations are tied directly to the shift.
-
-The system validates shift requirements before allowing a shift to close.
-
-## Admin shift archive
-
-Administrators can download a ZIP of shifts by selecting an inclusive date
-range and one or more vessels. The archive is organized by vessel and shift;
-each shift folder contains a `shift_details.csv` report and its linked
-attachments, including soundings, bills, and transfer notes.
-
----
-
-# Fuel Management
-
-Fuel operations are associated with the appropriate operational entities and shifts.
-
-The system supports fuel transfers between operational parties/shifts.
-
-Fuel-related workflows should be handled through the existing service and route layers rather than directly modifying database state from the frontend.
-
----
-
-# Fuel Transfers
-
-Fuel transfers have a defined workflow.
-
-The transfer lifecycle includes:
-
-```text
-INITIATED
-    ↓
-RECEIVING_CONFIRMED
-    ↓
-MANAGER_REVIEW
-    ↓
-APPROVED
-    ↓
-BALANCES_UPDATED
-```
-
-The exact workflow rules are implemented in the backend services.
-
-A transfer reaching:
-
-```text
-BALANCES_UPDATED
-```
-
-means that the transfer has completed the balance-update stage.
-
----
-
-# Transfer Notes
-
-Transfer notes are used to document completed fuel transfers.
-
-A completed transfer can have:
-
-- Minimum: 1 transfer note
-- Maximum: 5 transfer notes
-
-Transfer notes are linked to the transfer through the transfer attachment relationship.
-
-The transfer note system does **not** block:
-
-- Manager Review
-- Transfer Approval
-
-The requirement is enforced when the related shift is closed.
-
-## Shift-close rule
-
-If an `OPEN` shift is associated with a completed transfer:
-
-```text
-status = BALANCES_UPDATED
-```
-
-then the shift cannot close until that transfer has at least one transfer note.
-
-The system checks completed transfers where the shift is either:
-
-```text
-from_shift_id
-```
-
-or:
-
-```text
-to_shift_id
-```
-
-and verifies the number of associated transfer notes.
-
----
-
-# Soundings
-
-Soundings are shift-specific operational records.
-
-Each shift must have:
-
-```text
-Minimum: 1 sounding
-Maximum: 5 soundings
-```
-
-A shift cannot be closed without at least one sounding.
-
-The backend enforces these rules.
-
-Soundings can include image attachments.
-
----
-
-## Sounding Deadline
-
-Sounding status is associated with a configured deadline.
-
-The application uses the project's timezone-aware time utilities when creating and comparing timestamps.
-
-The configured deadline is represented by:
-
-```text
-SOUNDING_DEADLINE_HOUR
-SOUNDING_DEADLINE_MINUTE
-```
-
-The application currently uses:
-
-```text
-Asia/Kolkata
-```
-
-for its IST time utility.
-
-Timezone-aware datetimes should be used consistently when working with sounding timestamps and deadlines.
-
----
-
-# Advancement and Dredging Hours
-
-Shift records support two operational values:
-
-```text
-advancement_m
-dredging_hours
-```
-
-Both are nullable at the database level.
-
-## Advancement
-
-Represents operational advancement in meters.
-
-Example:
-
-```text
-12.50
-```
-
-Negative advancement is not permitted.
-
----
-
-## Dredging Hours
-
-Represents dredging operating time in decimal hours.
-
-Example:
-
-```text
-8.50
-```
-
-Negative dredging hours are not permitted.
-
----
-
-## Dredger Validation
-
-For vessels whose exact vessel type is:
-
-```text
-Dredger
-```
-
-both values are required before the shift can be closed:
-
-```text
-advancement_m
-dredging_hours
-```
-
-For non-Dredger vessels, these fields remain optional.
-
-The current requirement is based on the exact vessel type:
-
-```text
-Dredger
-```
-
-These fields are currently operational records only.
-
-They should **not** be used to modify existing Production calculations unless that is explicitly implemented as a future feature.
-
----
-
-# Attachments
-
-The application has a generic attachment system used by operational records.
-
-Attachments can be associated with relevant entities such as shifts and transfers.
-
-The system also supports transfer-specific attachments for transfer notes.
-
----
-
-## Transfer Attachments
-
-Transfer attachments are associated with:
-
-```text
-FuelTransfer
-```
-
-through the transfer attachment relationship.
-
-The transfer note implementation supports a maximum of five notes per transfer.
-
-Duplicate note/attachment restrictions and other validation are handled by the backend service.
-
----
-
-# Audit Trail
-
-Important operational updates are recorded through the audit system.
-
-Audited operations can include:
-
-- Shift updates
-- Shift operational data updates
-- Sounding operations
-- Transfer note operations
-- Other business-critical changes
-
-Audit records can include:
-
-```text
-user
-action
-entity
-entity_id
-old_values
-new_values
-details
-```
-
-The audit trail should be preserved when implementing new business-critical mutations.
-
----
-
-# Frontend
-
-The frontend is a browser-based interface.
-
-The main frontend files include:
-
-```text
-frontend/index.html      the page; every screen is a section in it
-frontend/css/style.css
-frontend/js/core.js      shared state, navigation, dialogs, the API client
-frontend/js/<page>.js    one file per screen (shift, transfers, charts, ...)
-frontend/js/main.js      sign-in, start-up and event wiring
-frontend/vendor/         Chart.js 4.6.3 and the IBM Plex fonts
-```
-
-The scripts are plain (classic) scripts that share one global scope, because
-the page's buttons call functions through inline `onclick` handlers. They
-are listed in order at the end of `index.html`: `core.js` first and
-`main.js` last. Everything is served locally, so the UI works on a site
-without internet access. When a frontend file changes, bump the `?v=` value
-on the script and stylesheet tags so browsers fetch the new copy.
-
-The frontend communicates with FastAPI API endpoints.
-
----
-
-# Application URL
-
-The FastAPI application listens on port:
-
-```text
-8010
-```
-
-The frontend is served under:
-
-```text
-/ui
-```
-
-Therefore, the normal application URL is:
-
-```text
-http://SERVER_IP:8010/ui
-```
-
-For example:
-
-```text
-http://192.168.1.110:8010/ui
-```
-
-## Important
-
-The `/ui` path is required to open the InsiteFuel frontend.
-
-This:
-
-```text
-http://SERVER_IP:8010
-```
-
-is not the normal frontend URL.
-
-Use:
-
-```text
-http://SERVER_IP:8010/ui
-```
-
----
-
-# Authentication and Users
-
-The backend includes authentication/dependency handling and user-related functionality.
-
-The application supports role-based operational access.
-
-Current role identifiers used by the application include:
-
-```text
-site_accounts
-general_manager
-project_director
-senior_accountant
-accounts_manager
-admin
-```
-
-Access to particular operations should be enforced through the existing authentication and authorization mechanisms.
-
-Do not bypass backend authorization simply because a frontend control is hidden.
-
----
-
-# Configuration
-
-The application uses environment-based configuration.
-
-A typical `.env` contains:
-
-```env
-APP_NAME=InsiteFuel V3
-DEBUG=true
-INSITEFUEL_DATABASE_URL=postgresql+psycopg://postgres:YOUR_PASSWORD@localhost:5432/insitefuel_v3
-```
-
-Other application settings may also be configured through environment variables.
-
----
-
-## `.env` vs `.env.example`
-
-`.env.example` is a template intended for source control.
-
-`.env` contains server-specific configuration.
-
-Do not commit the real `.env` file if it contains passwords or secrets.
-
----
-
-## Environment Variable Isolation
-
-Do not modify a Windows-wide environment variable named:
-
-```text
-DATABASE_URL
-```
-
-just to configure InsiteFuel.
-
-Other applications on the same server may depend on it.
-
-Use:
-
-```text
-INSITEFUEL_DATABASE_URL
-```
-
-for InsiteFuel.
-
----
-
-# Migrations
-
-Database schema changes are managed using Alembic.
-
-After obtaining the source code and configuring the database:
-
-```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env        # then set INSITEFUEL_DATABASE_URL
 alembic upgrade head
+.\start.bat                   # or: python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
 ```
 
-To see the current migration:
+Open <http://127.0.0.1:8010/ui>. The `/ui` part is needed.
+
+The app object is `backend.main:app`; `uvicorn main:app` fails with
+"Could not import module main".
+
+## Tests
 
 ```powershell
-alembic current
+python -m unittest discover -s backend/tests -t .
 ```
 
-To view migration history:
+The tests use an in-memory SQLite database. The row-locking tests need
+PostgreSQL: set `INSITEFUEL_TEST_DATABASE_URL` to a **disposable** database
+to run them, otherwise they are skipped. The IoT sample-file tests are
+skipped when the vendor sample (not in git) is absent.
+
+## Migrations
+
+Schema changes go through Alembic:
 
 ```powershell
+alembic revision --autogenerate -m "describe the change"   # then read the file
+alembic upgrade head
+alembic current          # where the database is
 alembic history
 ```
 
----
+Production holds real data, so migrations must leave existing rows and their
+effect unchanged: add nullable columns, do not rewrite or backfill values,
+and include a working downgrade. For anything touching fuel, compare a
+ledger snapshot before and after (see [The fuel ledger](#the-fuel-ledger)).
 
-## Creating a Migration
+## Server deployment and updates
 
-When a model/database change is intentionally introduced, create an Alembic migration.
-
-Typical workflow:
-
-```powershell
-alembic revision --autogenerate -m "describe the change"
-```
-
-Then inspect the generated migration before applying it.
-
-Apply it with:
-
-```powershell
-alembic upgrade head
-```
-
-Never assume that changing a SQLAlchemy model automatically changes the existing production database.
-
-The migration must be created and applied.
-
----
-
-# Running Locally
-
-From the project root:
-
-```powershell
-cd D:\InsiteFuel
-```
-
-Activate the virtual environment:
-
-```powershell
-.venv\Scripts\activate
-```
-
-Start FastAPI:
-
-```powershell
-python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
-```
-
-Open:
-
-```text
-http://127.0.0.1:8010/ui
-```
-
----
-
-# Using start.bat
-
-The repository contains:
-
-```text
-start.bat
-```
-
-It changes to the project directory, activates the virtual environment, and starts the FastAPI application.
-
-It can be run with:
-
-```powershell
-.\start.bat
-```
-
-The startup command uses:
-
-```text
-backend.main:app
-```
-
-as the FastAPI application.
-
----
-
-# Windows Server Deployment
-
-The recommended server environment is:
-
-```text
-Windows Server PC
-    │
-    ├── PostgreSQL
-    │      └── insitefuel_v3
-    │
-    └── PM2
-           │
-           └── InsiteFuel
-                  │
-                  └── start.bat
-                         │
-                         └── Uvicorn
-                                │
-                                └── backend.main:app
-```
-
-The application listens on:
-
-```text
-0.0.0.0:8010
-```
-
-and is accessed through:
-
-```text
-http://SERVER_IP:8010/ui
-```
-
-For detailed installation instructions, see:
-
-```text
-SETUP.md
-```
-
----
-
-# PM2
-
-PM2 is used to keep InsiteFuel running as a background server process.
-
-The current deployment starts the repository's `start.bat` through Windows `cmd.exe`.
-
-Example:
+The server runs PostgreSQL and the app under PM2, which starts `start.bat`:
 
 ```powershell
 pm2 start C:\Windows\System32\cmd.exe --name InsiteFuel --cwd D:\InsiteFuel -- /c D:\InsiteFuel\start.bat
-```
-
----
-
-## Check PM2
-
-```powershell
-pm2 status
-```
-
-Expected:
-
-```text
-InsiteFuel    online
-```
-
----
-
-## View InsiteFuel Logs
-
-```powershell
-pm2 logs InsiteFuel
-```
-
-Or:
-
-```powershell
-pm2 logs InsiteFuel --lines 50
-```
-
----
-
-## Monitor PM2
-
-```powershell
-pm2 monit
-```
-
----
-
-## Save PM2 Processes
-
-After confirming that InsiteFuel is running:
-
-```powershell
 pm2 save
 ```
 
-This saves the current PM2 process list.
-
----
-
-# Updating the Server
-
-The server installation is based on the GitHub repository.
-
-Typical update process:
-
-```powershell
-cd D:\InsiteFuel
-```
-
-Check the working tree:
-
-```powershell
-git status
-```
-
-Pull the latest version:
-
-```powershell
-git pull origin main
-```
-
-If dependencies changed:
-
-```powershell
-.venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-Apply database migrations:
-
-```powershell
-alembic upgrade head
-```
-
-Restart the application:
-
-```powershell
-pm2 restart InsiteFuel
-```
-
-Check:
-
-```powershell
-pm2 status
-```
-
-Then inspect:
-
-```powershell
-pm2 logs InsiteFuel --lines 50
-```
-
----
-
-# Updating Safely
-
-Before updating a server installation:
-
-1. Check `git status`.
-2. Make sure server-specific `.env` is not being overwritten.
-3. Review migration changes.
-4. Back up the database before significant schema changes.
-5. Pull the new source.
-6. Install changed dependencies.
-7. Run migrations.
-8. Restart PM2.
-9. Check logs.
-10. Test the frontend through `/ui`.
-
----
-
-# Database Backups
-
-The PostgreSQL database contains operational data and should be backed up regularly.
-
-Example backup:
-
-```powershell
-pg_dump -U postgres -d insitefuel_v3 -F c -f insitefuel_backup.dump
-```
-
-Example restore:
-
-```powershell
-pg_restore -U postgres -d insitefuel_v3 insitefuel_backup.dump
-```
-
-For real deployments, backups should use an appropriate storage location and retention policy.
-
----
-
-# Windows Firewall
-
-The application uses TCP port:
-
-```text
-8010
-```
-
-If the application works on the server but cannot be accessed from another computer on the LAN, check Windows Firewall.
-
-Run CMD/PowerShell as Administrator:
+Users open `http://SERVER_IP:8010/ui`. If it works on the server but not
+from other PCs, allow the port through Windows Firewall (as Administrator):
 
 ```cmd
 netsh advfirewall firewall add rule name="InsiteFuel V3" dir=in action=allow protocol=TCP localport=8010
 ```
 
-Then access:
+The full installation is in [setup.md](setup.md).
 
-```text
-http://SERVER_IP:8010/ui
-```
+**Updating the server:**
 
----
+1. Make a backup (Users & backup → Create backup).
+2. `git status`: the server's `.env` must not be overwritten.
+3. `git pull origin main`
+4. `.venv\Scripts\activate`, then `pip install -r requirements.txt` if
+   requirements changed.
+5. `alembic upgrade head`
+6. `pm2 restart InsiteFuel`, then check `pm2 status` and
+   `pm2 logs InsiteFuel --lines 50`.
+7. Open `/ui` and refresh the browser.
 
-# Troubleshooting
+## Backups and restore
 
-## PM2 shows `errored`
+Administrators make backups from **Users & backup → Create backup** and
+download them from the list. A backup is a zip in `<storage>/backups`
+containing:
 
-Check:
+- `database.sql`: a plain `pg_dump` of the whole database, including user
+  accounts and password hashes, so keep backups somewhere safe;
+- `attachments/`: every uploaded file;
+- `metadata.json`.
 
-```powershell
-pm2 logs InsiteFuel --lines 50
-```
+The newest 30 are kept (`INSITEFUEL_BACKUP_KEEP`). Copy backups off the
+server regularly: a backup on the same disk does not survive that disk.
+Making and downloading backups is recorded in the audit log.
 
-Do not immediately recreate the process without checking the actual error.
-
----
-
-## `Could not import module "main"`
-
-If you see:
-
-```text
-ERROR: Error loading ASGI app.
-Could not import module "main".
-```
-
-the application entry point is:
-
-```text
-backend.main:app
-```
-
-not:
-
-```text
-main:app
-```
-
-Use the repository's `start.bat` or start Uvicorn with:
+**Restoring** (stop the app first: `pm2 stop InsiteFuel`):
 
 ```powershell
-python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
-```
-
----
-
-## `ERR_CONNECTION_REFUSED`
-
-Check:
-
-```powershell
-pm2 status
-```
-
-If InsiteFuel is not online:
-
-```powershell
-pm2 logs InsiteFuel --lines 50
-```
-
-Also check whether port `8010` is listening:
-
-```powershell
-netstat -ano | findstr :8010
-```
-
----
-
-## Application works locally but not from another PC
-
-Check:
-
-```powershell
-ipconfig
-```
-
-Confirm the server IP.
-
-Confirm Uvicorn is listening on:
-
-```text
-0.0.0.0:8010
-```
-
-Check Windows Firewall.
-
-Then access:
-
-```text
-http://SERVER_IP:8010/ui
-```
-
----
-
-## Database connection problems
-
-Check the application configuration:
-
-```powershell
-python -c "from backend.config import settings; print(settings.database_url)"
-```
-
-It should point to:
-
-```text
-insitefuel_v3
-```
-
-Also verify that PostgreSQL is running.
-
----
-
-## Migration problems
-
-Check the current migration:
-
-```powershell
-alembic current
-```
-
-View migration history:
-
-```powershell
-alembic history
-```
-
-Do not manually modify production tables to work around a migration problem without understanding the migration state.
-
----
-
-# Development Guidelines
-
-## Keep Business Logic in Services
-
-Routes should generally coordinate requests and responses.
-
-Business rules should be implemented in the appropriate service layer.
-
-This helps keep the application consistent when the same operation is triggered from different API endpoints.
-
----
-
-## Validate on the Backend
-
-Frontend validation is useful for user experience but should not be treated as security or business-rule enforcement.
-
-Important rules must be enforced by the backend.
-
-Examples include:
-
-- Shift close requirements
-- Sounding limits
-- Transfer note limits
-- Transfer workflow transitions
-- Dredger shift requirements
-- Negative value validation
-- Authorization
-
----
-
-## Preserve Audit Logging
-
-When adding important state-changing operations, use the existing audit service where appropriate.
-
-Audit information should make it possible to understand:
-
-- Who changed something
-- What was changed
-- Which entity was affected
-- Previous values
-- New values
-- Why/what operation occurred when appropriate
-
----
-
-## Use Database Migrations
-
-Never rely on SQLAlchemy model changes alone for schema changes.
-
-If a database model changes:
-
-```text
-Model change
-    ↓
-Alembic migration
-    ↓
-Review migration
-    ↓
+# 1. Unzip the backup somewhere, e.g. D:\restore
+# 2. Recreate the database and load the dump
+psql -U postgres -c "DROP DATABASE insitefuel_v3 WITH (FORCE)"
+psql -U postgres -c "CREATE DATABASE insitefuel_v3"
+psql -U postgres -d insitefuel_v3 -f D:\restore\database.sql
+# 3. Put the files back
+robocopy D:\restore\attachments D:\InsiteFuel\storage\attachments /E
+# 4. Bring the schema up to date if the backup is older than the code
 alembic upgrade head
+pm2 start InsiteFuel
 ```
 
----
-
-# Important Design Rules
-
-These rules are particularly important when modifying InsiteFuel.
-
-## 1. Project → Site → Vessel hierarchy
-
-Maintain the established hierarchy:
-
-```text
-Project
-    ↓
-Site
-    ↓
-Vessel
-```
-
-Do not introduce alternate ownership paths without a specific design requirement.
-
----
-
-## 2. Do not modify Production calculations casually
-
-Advancement and dredging hours are currently operational shift data.
-
-They should not automatically be incorporated into existing Production calculations.
-
-Any future change to Production calculations should be treated as a separate feature.
-
----
-
-## 3. Dredger requirement is exact
-
-The Dredger-specific shift-close requirement is based on the exact vessel type:
-
-```text
-Dredger
-```
-
-Do not silently broaden this rule to unrelated vessel types.
-
----
-
-## 4. Soundings are shift-specific
-
-Soundings belong to shifts.
-
-The current requirements are:
-
-```text
-Minimum 1
-Maximum 5
-```
-
-A shift cannot close without at least one sounding.
-
----
-
-## 5. Transfer notes are transfer-specific
-
-Transfer notes belong to completed transfers.
-
-The current limits are:
-
-```text
-Minimum 1
-Maximum 5
-```
-
-They are required for shift closure after a transfer reaches:
-
-```text
-BALANCES_UPDATED
-```
-
-They do not block Manager Review or Approval.
-
----
-
-## 6. Do not remove existing attachment functionality unnecessarily
-
-The existing generic/shift attachment functionality may support other workflows.
-
-Adding transfer attachments should not require removing unrelated attachment types.
-
----
-
-## 7. Do not modify global server configuration unnecessarily
-
-Other applications may run on the same Windows server.
-
-Avoid changing global environment variables when an application-specific setting can be used.
-
-InsiteFuel uses:
-
-```text
-INSITEFUEL_
-```
-
-environment variable names for this reason.
-
----
-
-# Future Development
-
-The application can be extended as new operational requirements are identified.
-
-Areas that may be developed further include:
-
-- Dashboard enhancements
-- Fuel consumption analytics
-- Additional operational reporting
-- Improved document/export functionality
-- Additional approval workflows
-- More comprehensive server deployment automation
-- Automated database backup procedures
-- Deployment bundles
-
----
-
-# Dashboard Considerations
-
-## Fuel Threshold Calculation
-
-The dashboard calculates each vessel's automatic fuel threshold from its average daily fuel consumption over the latest 10 calendar days, including the current day. Days with zero fuel consumption are excluded from the average so that idle days do not lower the calculated threshold.
-
-The calculated threshold is six times that average. The effective threshold is the greater of the calculated threshold and the vessel's manually entered minimum. Manual values remain saved and are not overwritten by the automatic calculation. If there are no positive-consumption days in the 10-day window, the manual threshold remains in effect.
-
-The selected dashboard reporting date range does not affect this threshold calculation; it continues to filter report data and date-range consumption figures.
-
-Planned dashboard functionality includes fuel-related operational information such as:
-
-- Transfer In
-- Average Fuel Consumption (L/hr)
-- Date-range weighted fuel consumption calculations
-
-These calculations should be implemented without unintentionally changing the underlying Production workflow.
-
----
-
-# Deployment Documentation
-
-For complete server installation instructions, use:
-
-```text
-SETUP.md
-```
-
-The setup document covers:
-
-- Installing prerequisites
-- Cloning from GitHub
-- Creating the virtual environment
-- Installing dependencies
-- Creating PostgreSQL database
-- Configuring `.env`
-- Running Alembic migrations
-- Testing the application
-- Windows Firewall
-- PM2 deployment
-- PM2 persistence
-- Server troubleshooting
-
----
-
-# Quick Reference
-
-## Clone
-
-```powershell
-git clone <GITHUB_REPOSITORY_URL> InsiteFuel
-cd InsiteFuel
-```
-
-## Virtual environment
-
-```powershell
-python -m venv .venv
-.venv\Scripts\activate
-```
-
-## Dependencies
-
-```powershell
-pip install -r requirements.txt
-```
-
-## Database migration
-
-```powershell
-alembic upgrade head
-```
-
-## Manual start
-
-```powershell
-python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
-```
-
-## Start script
-
-```powershell
-.\start.bat
-```
-
-## PM2 start
-
-```powershell
-pm2 start C:\Windows\System32\cmd.exe --name InsiteFuel --cwd D:\InsiteFuel -- /c D:\InsiteFuel\start.bat
-```
-
-## PM2 status
-
-```powershell
-pm2 status
-```
-
-## PM2 logs
-
-```powershell
-pm2 logs InsiteFuel --lines 50
-```
-
-## Save PM2
-
-```powershell
-pm2 save
-```
-
-## Frontend
-
-```text
-http://SERVER_IP:8010/ui
-```
-
-Example:
-
-```text
-http://192.168.1.110:8010/ui
-```
-
----
-
-# Current Production Deployment
-
-The current Windows server deployment follows this pattern:
-
-```text
-Windows Server PC
-│
-├── PostgreSQL
-│   └── insitefuel_v3
-│
-└── PM2
-    │
-    └── InsiteFuel
-        │
-        └── start.bat
-            │
-            └── Python virtual environment
-                │
-                └── Uvicorn
-                    │
-                    └── backend.main:app
-                        │
-                        └── Port 8010
-                            │
-                            └── /ui
-```
-
-The frontend is therefore accessed through:
-
-```text
-http://SERVER_IP:8010/ui
-```
-
----
-
-# Repository Documentation
-
-The repository should contain at least:
-
-```text
-README.md
-SETUP.md
-```
-
-`README.md` provides the project overview, architecture, features, design rules, and developer reference.
-
-`SETUP.md` provides the step-by-step instructions for installing and deploying the application from GitHub.
-
----
-
-# End of README
+Try a restore into a spare database (`CREATE DATABASE insitefuel_restore_test`)
+now and then, to know the backups work.
+
+## Troubleshooting
+
+| Problem | Check |
+| --- | --- |
+| PM2 shows `errored` | `pm2 logs InsiteFuel --lines 50` before recreating anything |
+| `ERR_CONNECTION_REFUSED` | `pm2 status`; `netstat -ano \| findstr :8010` |
+| Works on the server, not from other PCs | Server IP (`ipconfig`), firewall rule above, URL ends in `/ui` |
+| Cannot connect to the database | `python -c "from backend.config import settings; print(settings.database_url)"`; is PostgreSQL running? |
+| "Unprefixed settings in .env are deprecated" in the log | Rename the keys in `.env` to `INSITEFUEL_...` |
+| Backup fails: "pg_dump was not found" | Set `INSITEFUEL_PG_DUMP_PATH` to PostgreSQL's `bin\pg_dump.exe` |
+| Backup fails otherwise | The server log has pg_dump's message |
+| "Too many failed sign-in attempts" | Wait 15 minutes, or restart the app to clear the count |
+| Migration errors | `alembic current` and `alembic history`; do not edit production tables by hand |
+| UI looks out of date after an update | Refresh; if it persists, the `?v=` values in `index.html` were not bumped |
+
+## Rules for changing the app
+
+1. **Business rules live in services** and are enforced by the backend;
+   routes stay thin, and frontend checks are only for convenience.
+2. **The ledger is append-only.** Correct fuel by reversing and re-posting,
+   never by editing or deleting rows, and reconcile later shifts.
+3. **Audit every change** through `AuditService.log`, with before and after
+   values and the reason when one is asked for.
+4. **Migrations keep old data and its effect.** Additive changes only; check
+   balances with the ledger snapshot.
+5. **Keep the close rules in `FuelService.close_checks`,** so the checklist
+   and the close stay the same.
+6. **Advancement and dredging hours are recorded, not calculated with.**
+   They do not feed the production figures; changing that is a feature of
+   its own.
+7. **Use `INSITEFUEL_` settings** rather than machine-wide environment
+   variables; other applications share the server.
