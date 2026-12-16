@@ -11,12 +11,12 @@ from backend.models.fuel import FuelTransaction, FuelTransactionType
 from backend.models.production import ProductionRecord
 from backend.models.shift import Shift
 from backend.models.transfer import FuelTransfer
+from backend.services.transfer_ledger import net_transfer_lines
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
 
 
 ZERO = Decimal("0")
-TRANSFER_REFERENCE_TYPES = {"TRANSFER", "BALANCE_NEUTRAL_TRANSFER"}
 
 
 class ShiftFuelReportService:
@@ -94,11 +94,14 @@ class ShiftFuelReportService:
             if record.remarks:
                 remarks_by_shift[record.shift_id].append(record.remarks.strip())
 
+        # One net line per transfer per shift, so corrected or voided
+        # transfers aren't reported twice.
+        transfer_lines_by_shift = net_transfer_lines(db, transactions)
         transfer_reference_ids = {
-            transaction.reference_id
-            for transaction in transactions
-            if transaction.reference_id is not None
-            and transaction.reference_type in TRANSFER_REFERENCE_TYPES
+            line.transfer_id
+            for shift_lines in transfer_lines_by_shift.values()
+            for line in shift_lines
+            if line.transfer_id is not None
         }
         transfers_by_id = {
             transfer.id: transfer
@@ -152,26 +155,31 @@ class ShiftFuelReportService:
                     receipts.append(transaction)
                     if transaction.remarks:
                         remarks.append(transaction.remarks.strip())
-                elif transaction.transaction_type == FuelTransactionType.TRANSFER_OUT.value:
-                    transfer_out += Decimal(str(transaction.quantity))
-                    transfer = transfers_by_id.get(transaction.reference_id)
-                    if transfer is not None:
-                        name = vessel_names.get(transfer.to_vessel_id)
-                        if name:
-                            outgoing_vessels.append(name)
-                elif transaction.transaction_type == FuelTransactionType.TRANSFER_IN.value:
-                    transfer_in += Decimal(str(transaction.quantity))
-                    transfer = transfers_by_id.get(transaction.reference_id)
+                elif transaction.transaction_type in (
+                    FuelTransactionType.TRANSFER_OUT.value,
+                    FuelTransactionType.TRANSFER_IN.value,
+                ):
+                    continue
+                elif transaction.remarks and transaction.transaction_type != FuelTransactionType.ENGINE_CONSUMPTION.value:
+                    remarks.append(transaction.remarks.strip())
+
+            for line in transfer_lines_by_shift.get(shift.id, []):
+                transfer = transfers_by_id.get(line.transfer_id) if line.transfer_id else None
+                if line.direction == "OUT":
+                    transfer_out += line.quantity
+                    name = vessel_names.get(transfer.to_vessel_id) if transfer is not None else None
+                    if name:
+                        outgoing_vessels.append(name)
+                else:
+                    transfer_in += line.quantity
                     other_vessel_id = (
                         transfer.from_vessel_id
                         if transfer is not None
-                        else transaction.source_vessel_id
+                        else line.source_vessel_id
                     )
                     name = vessel_names.get(other_vessel_id) if other_vessel_id else None
                     if name:
                         incoming_vessels.append(name)
-                elif transaction.remarks and transaction.transaction_type != FuelTransactionType.ENGINE_CONSUMPTION.value:
-                    remarks.append(transaction.remarks.strip())
 
             receipt_sources: list[str] = []
             for receipt in receipts:

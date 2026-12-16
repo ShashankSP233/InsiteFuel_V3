@@ -10,6 +10,7 @@ from backend.models.fuel import AdjustmentDirection, FuelTransaction, FuelTransa
 from backend.models.shift import Shift
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
+from backend.services.transfer_ledger import net_transfer_totals
 from backend.models.production import ProductionRecord
 from backend.models.project import Project
 from backend.services.sounding_service import SoundingService
@@ -70,6 +71,21 @@ class DashboardService:
                         raise ValueError("ADJUSTMENT transaction has no valid direction.")
                 else:
                     raise ValueError(f"Unknown fuel transaction type: {kind}")
+
+            # Net each transfer's rows so corrected or voided transfers aren't
+            # counted twice in the displayed transfer totals.
+            transfer_shift_ids = {
+                transaction.shift_id
+                for transaction in transactions
+                if (transaction.transaction_type.value if hasattr(transaction.transaction_type, "value") else transaction.transaction_type)
+                in (FuelTransactionType.TRANSFER_IN.value, FuelTransactionType.TRANSFER_OUT.value)
+            }
+            if transfer_shift_ids:
+                net_totals = net_transfer_totals(db, transactions)
+                for shift_id in transfer_shift_ids:
+                    transfer_in, transfer_out = net_totals.get(shift_id, (ZERO, ZERO))
+                    balances[shift_id]["transfer_in"] = transfer_in
+                    balances[shift_id]["transfer_out"] = transfer_out
 
         for balance in balances.values():
             balance["closing_fuel"] = (

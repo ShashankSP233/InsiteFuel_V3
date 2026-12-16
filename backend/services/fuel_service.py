@@ -481,6 +481,21 @@ class FuelService:
                     f"{transaction.transaction_type}"
                 )
 
+        # Display totals: net each transfer's rows so corrected or voided
+        # transfers aren't counted twice. The balance uses the raw rows.
+        if any(
+            transaction.transaction_type in (
+                FuelTransactionType.TRANSFER_IN.value,
+                FuelTransactionType.TRANSFER_OUT.value,
+            )
+            for transaction in transactions
+        ):
+            from backend.services.transfer_ledger import net_transfer_totals
+
+            transfer_in, transfer_out = net_transfer_totals(db, transactions).get(
+                shift_id, (Decimal("0"), Decimal("0"))
+            )
+
         opening_fuel = Decimal(str(shift.opening_fuel))
 
         closing_fuel = (
