@@ -32,43 +32,34 @@ router = APIRouter(
 def create_production(
     data: ProductionCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(UserRole.MANAGER)),
 ):
-    try:
-        production = ProductionService.create_production(
-            db=db,
-            project_id=data.project_id,
-            vessel_id=data.vessel_id,
-            shift_id=data.shift_id,
-            production_date=data.production_date,
-            as_per_qty=data.as_per_qty,
-            true_qty=data.true_qty,
-            fuel_rate=data.fuel_rate,
-            created_by_user_id=current_user.id,
-            remarks=data.remarks,
-        )
+    production = ProductionService.create_production(
+        db=db,
+        project_id=data.project_id,
+        vessel_id=data.vessel_id,
+        shift_id=data.shift_id,
+        production_date=data.production_date,
+        as_per_qty=data.as_per_qty,
+        true_qty=data.true_qty,
+        fuel_rate=data.fuel_rate,
+        created_by_user_id=current_user.id,
+        remarks=data.remarks,
+    )
 
-        metrics = ProductionService.calculate_metrics(
-            production,
-        )
+    metrics = ProductionService.calculate_metrics(
+        production,
+    )
 
-        db.commit()
-        db.refresh(production)
+    db.commit()
+    db.refresh(production)
 
-        return {
-            **ProductionResponse.model_validate(
-                production
-            ).model_dump(),
-            **metrics,
-        }
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return {
+        **ProductionResponse.model_validate(
+            production
+        ).model_dump(),
+        **metrics,
+    }
 
 
 @router.get(
@@ -134,37 +125,30 @@ def admin_create_production(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        if ProductionService.list_production(
-            db=db,
-            shift_id=data.shift_id,
-        ):
-            raise ValueError("A production record already exists for this shift.")
-        production = ProductionService.create_production(
-            db=db,
-            project_id=data.project_id,
-            vessel_id=data.vessel_id,
-            shift_id=data.shift_id,
-            production_date=data.production_date,
-            as_per_qty=data.as_per_qty,
-            true_qty=data.true_qty,
-            fuel_rate=data.fuel_rate,
-            created_by_user_id=current_user.id,
-            remarks=data.remarks,
-        )
-        metrics = ProductionService.calculate_metrics(production)
-        db.commit()
-        db.refresh(production)
-        return {
-            **ProductionResponse.model_validate(production).model_dump(),
-            **metrics,
-        }
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    if ProductionService.list_production(
+        db=db,
+        shift_id=data.shift_id,
+    ):
+        raise ValueError("A production record already exists for this shift.")
+    production = ProductionService.create_production(
+        db=db,
+        project_id=data.project_id,
+        vessel_id=data.vessel_id,
+        shift_id=data.shift_id,
+        production_date=data.production_date,
+        as_per_qty=data.as_per_qty,
+        true_qty=data.true_qty,
+        fuel_rate=data.fuel_rate,
+        created_by_user_id=current_user.id,
+        remarks=data.remarks,
+    )
+    metrics = ProductionService.calculate_metrics(production)
+    db.commit()
+    db.refresh(production)
+    return {
+        **ProductionResponse.model_validate(production).model_dump(),
+        **metrics,
+    }
 
 
 @router.put(
@@ -177,30 +161,23 @@ def admin_update_production(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        production = ProductionService.update_production(
-            db=db,
-            production_id=production_id,
-            as_per_qty=data.as_per_qty,
-            true_qty=data.true_qty,
-            fuel_rate=data.fuel_rate,
-            remarks=data.remarks,
-            corrected_by_user_id=current_user.id,
-            reason=data.reason,
-        )
-        metrics = ProductionService.calculate_metrics(production)
-        db.commit()
-        db.refresh(production)
-        return {
-            **ProductionResponse.model_validate(production).model_dump(),
-            **metrics,
-        }
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    production = ProductionService.update_production(
+        db=db,
+        production_id=production_id,
+        as_per_qty=data.as_per_qty,
+        true_qty=data.true_qty,
+        fuel_rate=data.fuel_rate,
+        remarks=data.remarks,
+        corrected_by_user_id=current_user.id,
+        reason=data.reason,
+    )
+    metrics = ProductionService.calculate_metrics(production)
+    db.commit()
+    db.refresh(production)
+    return {
+        **ProductionResponse.model_validate(production).model_dump(),
+        **metrics,
+    }
 
 
 @router.delete(
@@ -213,18 +190,11 @@ def admin_delete_production(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        ProductionService.delete_production(
-            db=db,
-            production_id=production_id,
-            deleted_by_user_id=current_user.id,
-            reason=data.reason,
-        )
-        db.commit()
-        return {"deleted": True, "production_id": production_id}
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    ProductionService.delete_production(
+        db=db,
+        production_id=production_id,
+        deleted_by_user_id=current_user.id,
+        reason=data.reason,
+    )
+    db.commit()
+    return {"deleted": True, "production_id": production_id}

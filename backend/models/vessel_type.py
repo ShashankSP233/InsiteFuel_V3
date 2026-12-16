@@ -29,6 +29,14 @@ class VesselType(Base):
         default=True,
     )
 
+    # Whether shifts of vessels of this type need advancement and dredging
+    # hours before they close. NULL means "not set": only the type named
+    # "Dredger" needs them (the rule before this setting existed).
+    requires_dredging_data: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

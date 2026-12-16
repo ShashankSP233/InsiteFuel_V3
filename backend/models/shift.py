@@ -1,11 +1,26 @@
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base
 from backend.utils.time import now_ist
+
+
+class ShiftStatus(StrEnum):
+    """Stored in shifts.status. A StrEnum compares equal to the stored text."""
+
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+
+
+class ShiftName(StrEnum):
+    """Stored in shifts.shift_name. A day has a MORNING then an EVENING shift."""
+
+    MORNING = "MORNING"
+    EVENING = "EVENING"
 
 
 class Shift(Base):
@@ -60,7 +75,7 @@ class Shift(Base):
     status: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
-        default="OPEN",
+        default=ShiftStatus.OPEN.value,
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -91,7 +106,15 @@ class Shift(Base):
         index=True,
     )
 
-    # "MANUAL" or "AUTO_IOT"; NULL while the shift is open.
+    # MORNING shifts only: no evening shift is worked that day. Closing the
+    # morning then records an empty, closed evening (source "SINGLE_SHIFT",
+    # close_source "AUTO_SINGLE_SHIFT") so the chain stays continuous.
+    single_shift_day: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+    )
+
+    # "MANUAL", "AUTO_IOT" or "AUTO_SINGLE_SHIFT"; NULL while the shift is open.
     close_source: Mapped[str | None] = mapped_column(
         String(20),
         nullable=True,

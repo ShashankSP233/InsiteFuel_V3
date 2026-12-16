@@ -1,21 +1,35 @@
-from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models.fuel import FuelTransaction, FuelTransactionType
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftStatus
 from backend.models.transfer import FuelTransfer, TransferStatus
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
+from backend.services.ledger import signed_quantity
 from backend.services.audit_service import AuditService
 from backend.utils.time import now_ist
-from backend.models.transfer_attachment import TransferAttachment
 
 
 
 class TransferService:
+
+    @staticmethod
+    def lock_transfer(db: Session, transfer_id: int) -> FuelTransfer | None:
+        """Load a transfer with a row lock, refreshing any cached copy.
+
+        Every state change goes through this so two concurrent requests (two
+        reviewers, a double click) cannot both pass a status check and post
+        the ledger twice. The second waits, then sees the new status.
+        """
+        return db.scalar(
+            select(FuelTransfer)
+            .where(FuelTransfer.id == transfer_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
 
     @staticmethod
     def record_balance_neutral_ledger(
@@ -30,15 +44,11 @@ class TransferService:
         if not reason:
             raise ValueError("A reason is required.")
 
-        transfer = db.scalar(
-            select(FuelTransfer)
-            .where(FuelTransfer.id == transfer_id)
-            .with_for_update()
-        )
+        transfer = TransferService.lock_transfer(db, transfer_id)
         if transfer is None:
             raise ValueError("Transfer not found.")
-        if transfer.status != TransferStatus.BALANCES_UPDATED.value:
-            raise ValueError("Only BALANCES_UPDATED transfers can be recorded this way.")
+        if transfer.status != TransferStatus.APPROVED.value:
+            raise ValueError("Only approved transfers can be recorded this way.")
         if transfer.received_quantity is None or transfer.received_quantity <= 0:
             raise ValueError("Transfer must have a positive received quantity.")
 
@@ -77,6 +87,7 @@ class TransferService:
                 quantity=transfer.initiated_quantity,
                 reference_type="BALANCE_NEUTRAL_TRANSFER",
                 reference_id=transfer.id,
+                transfer_id=transfer.id,
                 transaction_date=transfer.transfer_date,
                 remarks=f"Transfer #{transfer.id} out; already reflected in opening balance.",
                 created_by_user_id=recorded_by_user_id,
@@ -90,6 +101,7 @@ class TransferService:
                 quantity=transfer.received_quantity,
                 reference_type="BALANCE_NEUTRAL_TRANSFER",
                 reference_id=transfer.id,
+                transfer_id=transfer.id,
                 transaction_date=transfer.transfer_date,
                 remarks=f"Transfer #{transfer.id} in; already reflected in opening balance.",
                 created_by_user_id=recorded_by_user_id,
@@ -186,12 +198,12 @@ class TransferService:
             )
 
         # Transfers must be initiated against open shifts.
-        if from_shift.status != "OPEN":
+        if from_shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Source shift is closed."
             )
 
-        if to_shift.status != "OPEN":
+        if to_shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Destination shift is closed."
             )
@@ -243,7 +255,7 @@ class TransferService:
                 "Received quantity cannot be negative."
             )
 
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
@@ -267,7 +279,7 @@ class TransferService:
                 "Destination shift does not belong to the destination vessel."
             )
 
-        if to_shift.status != "OPEN":
+        if to_shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Destination shift is closed."
             )
@@ -297,7 +309,7 @@ class TransferService:
         if notes:
             transfer.notes = notes
 
-        transfer.status = TransferStatus.RECEIVING_CONFIRMED
+        transfer.status = TransferStatus.RECEIVED
 
         AuditService.log(
             db=db,
@@ -311,57 +323,16 @@ class TransferService:
                 "loss_quantity": None,
             },
             new_values={
-                "status": TransferStatus.RECEIVING_CONFIRMED.value,
+                "status": TransferStatus.RECEIVED.value,
                 "received_quantity": str(transfer.received_quantity),
                 "loss_quantity": str(transfer.loss_quantity),
                 "notes": transfer.notes,
             },
-            details="Receiving vessel confirmed the actual received fuel quantity.",
+            details="Receiving vessel confirmed the received quantity; the transfer now awaits approval.",
         )
 
         db.flush()
 
-        return transfer
-
-    @staticmethod
-    def submit_for_manager_review(
-        db: Session,
-        transfer_id: int,
-        submitted_by_user_id: int,
-    ) -> FuelTransfer:
-
-        transfer = db.get(FuelTransfer, transfer_id)
-
-        if transfer is None:
-            raise ValueError("Transfer not found.")
-
-        if transfer.status != TransferStatus.RECEIVING_CONFIRMED:
-            raise ValueError(
-                "Only receiving-confirmed transfers can be submitted for manager review."
-            )
-
-        if transfer.received_quantity is None:
-            raise ValueError(
-                "Received quantity must be recorded before review."
-            )
-
-        transfer.status = TransferStatus.MANAGER_REVIEW
-
-        db.flush()
-        AuditService.log(
-            db=db,
-            user_id=submitted_by_user_id,
-            action="SUBMIT_TRANSFER_FOR_REVIEW",
-            entity="transfers",
-            entity_id=transfer.id,
-            old_values={
-                "status": TransferStatus.RECEIVING_CONFIRMED.value,
-            },
-            new_values={
-                "status": TransferStatus.MANAGER_REVIEW.value,
-            },
-            details="Fuel transfer submitted for Manager/Admin review.",
-        )
         return transfer
 
     @staticmethod
@@ -382,15 +353,17 @@ class TransferService:
                 "A rejection remark is required."
             )
 
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
 
-        if transfer.status != TransferStatus.MANAGER_REVIEW:
+        if transfer.status not in TransferStatus.awaiting_approval():
             raise ValueError(
-                "Only transfers awaiting manager review can be rejected."
+                "Only received transfers awaiting approval can be rejected."
             )
+
+        old_status = transfer.status
 
         transfer.status = TransferStatus.REJECTED
         transfer.reviewed_by_user_id = reviewed_by_user_id
@@ -404,7 +377,7 @@ class TransferService:
             entity="transfers",
             entity_id=transfer.id,
             old_values={
-                "status": TransferStatus.MANAGER_REVIEW.value,
+                "status": old_status,
             },
             new_values={
                 "status": TransferStatus.REJECTED.value,
@@ -439,15 +412,17 @@ class TransferService:
             vessel's fuel balance.
         """
 
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
 
-        if transfer.status != TransferStatus.MANAGER_REVIEW:
+        if transfer.status not in TransferStatus.awaiting_approval():
             raise ValueError(
-                "Only transfers awaiting manager review can be approved."
+                "Only received transfers awaiting approval can be approved."
             )
+
+        old_status = transfer.status
 
         if transfer.received_quantity is None:
             raise ValueError(
@@ -564,20 +539,16 @@ class TransferService:
                 reason=f"Approve transfer #{transfer.id}",
             )
 
+        # Both ledger entries exist now, so the transfer is applied.
+        approved_at = now_ist()
         transfer.status = TransferStatus.APPROVED
         transfer.reviewed_by_user_id = approved_by_user_id
-        transfer.reviewed_at = now_ist()
+        transfer.reviewed_at = approved_at
         transfer.approved_by_user_id = approved_by_user_id
-        transfer.approved_at = now_ist()
+        transfer.approved_at = approved_at
 
         if manager_remark:
             transfer.manager_remark = manager_remark.strip()
-
-        db.flush()
-
-        # Mark the transfer as fully applied only after both ledger
-        # transactions have been created successfully.
-        transfer.status = TransferStatus.BALANCES_UPDATED
 
         AuditService.log(
             db=db,
@@ -586,13 +557,13 @@ class TransferService:
             entity="transfers",
             entity_id=transfer.id,
             old_values={
-                "status": TransferStatus.MANAGER_REVIEW.value,
+                "status": old_status,
                 "initiated_quantity": str(initiated_quantity),
                 "received_quantity": str(received_quantity),
                 "loss_quantity": str(loss_quantity),
             },
             new_values={
-                "status": TransferStatus.BALANCES_UPDATED.value,
+                "status": TransferStatus.APPROVED.value,
                 "initiated_quantity": str(initiated_quantity),
                 "received_quantity": str(received_quantity),
                 "loss_quantity": str(loss_quantity),
@@ -627,15 +598,14 @@ class TransferService:
         notes: str | None = None,
         correction_reason: str | None = None,
     ):
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
 
         allowed_statuses = {
             TransferStatus.INITIATED.value,
-            TransferStatus.RECEIVING_CONFIRMED.value,
-            TransferStatus.MANAGER_REVIEW.value,
+            *TransferStatus.awaiting_approval(),
         }
 
         if transfer.status not in allowed_statuses:
@@ -769,6 +739,183 @@ class TransferService:
         return transfer
 
     @staticmethod
+    def void_transfer(
+        db: Session,
+        *,
+        transfer_id: int,
+        voided_by_user_id: int,
+        reason: str,
+    ) -> FuelTransfer:
+        """Remove a transfer and rebalance both vessels.
+
+        The ledger is append-only: the transfer's current balance-affecting
+        entries (after any corrections) are cancelled with reversal entries,
+        both shifts are recalculated and every later shift of either vessel
+        is reconciled. Transfers that never reached the ledger are simply
+        marked VOIDED. Balance-neutral ledger rows (affects_balance=False)
+        never changed a balance, so they need no reversal.
+        """
+        reason = (reason or "").strip()
+        if not reason:
+            raise ValueError("A reason is required to void a transfer.")
+
+        transfer = TransferService.lock_transfer(db, transfer_id)
+        if transfer is None:
+            raise ValueError("Transfer not found.")
+        status = getattr(transfer.status, "value", transfer.status)
+        if status == TransferStatus.VOIDED.value:
+            raise ValueError("This transfer has already been voided.")
+        if status == TransferStatus.REJECTED.value:
+            raise ValueError("Rejected transfers never changed any balance and cannot be voided.")
+
+        FuelService.lock_vessels(db, [transfer.from_vessel_id, transfer.to_vessel_id])
+        from_shift = db.get(Shift, transfer.from_shift_id)
+        to_shift = db.get(Shift, transfer.to_shift_id)
+        if from_shift is None or to_shift is None:
+            raise ValueError("Both transfer shifts must exist.")
+
+        # Net balance effect per shift of every ledger row belonging to this
+        # transfer: the original TRANSFER rows plus all corrections and
+        # reversals chained to them through reference_id.
+        linked: dict[int, FuelTransaction] = {
+            row.id: row
+            for row in db.scalars(
+                select(FuelTransaction).where(
+                    FuelTransaction.reference_type == "TRANSFER",
+                    FuelTransaction.reference_id == transfer.id,
+                )
+            ).all()
+        }
+        # Rows written since the ledger-links migration name the transfer.
+        linked.update({
+            row.id: row
+            for row in db.scalars(
+                select(FuelTransaction).where(FuelTransaction.transfer_id == transfer.id)
+            ).all()
+        })
+        # correct_approved_transfer references the transfer id (not a ledger
+        # row) when it adds a TRANSFER_IN where none existed before.
+        linked.update({
+            row.id: row
+            for row in db.scalars(
+                select(FuelTransaction).where(
+                    FuelTransaction.reference_type == "TRANSFER_CORRECTION",
+                    FuelTransaction.reference_id == transfer.id,
+                    FuelTransaction.shift_id == transfer.to_shift_id,
+                    FuelTransaction.remarks.like(f"Corrected transfer #{transfer.id}:%"),
+                )
+            ).all()
+        })
+        frontier = set(linked)
+        while frontier:
+            children = db.scalars(
+                select(FuelTransaction).where(
+                    FuelTransaction.reference_type.in_(
+                        ("TRANSFER_CORRECTION", "TRANSFER_CORRECTION_REVERSAL")
+                    ),
+                    FuelTransaction.reference_id.in_(frontier),
+                )
+            ).all()
+            frontier = {row.id for row in children if row.id not in linked}
+            linked.update({row.id: row for row in children})
+
+        net_by_shift: dict[int, Decimal] = {}
+        vessel_by_shift: dict[int, int] = {}
+        for row in linked.values():
+            if row.affects_balance is False:
+                continue
+            sign = 1 if row.transaction_type == FuelTransactionType.TRANSFER_IN.value else -1
+            net_by_shift[row.shift_id] = net_by_shift.get(row.shift_id, Decimal("0")) + sign * signed_quantity(row)
+            vessel_by_shift[row.shift_id] = row.vessel_id
+
+        reversals: list[FuelTransaction] = []
+        touched_shifts: list[Shift] = []
+        for shift_id, net in sorted(net_by_shift.items()):
+            if net == 0:
+                continue
+            # A shift that lost fuel to the transfer gets it back, and vice versa.
+            returning = net < 0
+            reversals.append(FuelTransaction(
+                shift_id=shift_id,
+                vessel_id=vessel_by_shift[shift_id],
+                transaction_type=(
+                    FuelTransactionType.TRANSFER_IN.value if returning
+                    else FuelTransactionType.TRANSFER_OUT.value
+                ),
+                quantity=abs(net),
+                reference_type="TRANSFER_VOID_REVERSAL",
+                reference_id=transfer.id,
+                transfer_id=transfer.id,
+                remarks=(
+                    f"Transfer #{transfer.id} voided: {abs(net)} L "
+                    f"{'returned' if returning else 'removed'}"
+                ),
+                created_by_user_id=voided_by_user_id,
+            ))
+            touched_shifts.append(db.get(Shift, shift_id))
+
+        db.add_all(reversals)
+        db.flush()
+
+        dry_run = bool(db.info.get("dry_run"))
+        reconciled = 0
+        for shift in touched_shifts:
+            FuelService.recalculate_shift(db, shift.id)
+            if FuelService.has_later_shift(db, shift):
+                reconciled += len(FuelService.reconcile_downstream_shifts(
+                    db,
+                    shift_id=shift.id,
+                    reconciled_by_user_id=voided_by_user_id,
+                    reason=f"Void transfer #{transfer.id}: {reason}",
+                ))
+            elif shift.calculated_closing_fuel is not None and shift.calculated_closing_fuel < 0 and not dry_run:
+                raise ValueError(
+                    f"Voiding this transfer would leave {FuelService.shift_label(db, shift)} "
+                    f"at {shift.calculated_closing_fuel:,.0f} L. Correct that shift first."
+                )
+
+        old_values = {
+            "status": status,
+            "initiated_quantity": str(transfer.initiated_quantity),
+            "received_quantity": (
+                str(transfer.received_quantity) if transfer.received_quantity is not None else None
+            ),
+        }
+        transfer.status = TransferStatus.VOIDED
+        transfer.voided_at = now_ist()
+        transfer.voided_by_user_id = voided_by_user_id
+        transfer.void_reason = reason
+        db.flush()
+
+        AuditService.log(
+            db=db,
+            user_id=voided_by_user_id,
+            action="VOID_TRANSFER",
+            entity="transfers",
+            entity_id=transfer.id,
+            old_values=old_values,
+            new_values={
+                "status": TransferStatus.VOIDED.value,
+                "from_vessel_id": transfer.from_vessel_id,
+                "to_vessel_id": transfer.to_vessel_id,
+                "from_shift_id": transfer.from_shift_id,
+                "to_shift_id": transfer.to_shift_id,
+                "reversal_transaction_ids": [entry.id for entry in reversals],
+            },
+            reason=reason,
+            details=(
+                f"Transfer #{transfer.id} voided. "
+                + (
+                    f"{len(reversals)} reversal ledger entr{'y' if len(reversals) == 1 else 'ies'} added; "
+                    f"{reconciled} later shift(s) recalculated."
+                    if reversals
+                    else "It had not changed any fuel balance."
+                )
+            ),
+        )
+        return transfer
+
+    @staticmethod
     def _get_current_transfer_ledger_transaction(
         db: Session,
         transfer_id: int,
@@ -815,14 +962,13 @@ class TransferService:
         correction_reason: str | None = None,
         reconcile_downstream: bool = False,
     ):
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
 
         allowed_statuses = {
             TransferStatus.APPROVED.value,
-            TransferStatus.BALANCES_UPDATED.value,
         }
 
         if transfer.status not in allowed_statuses:
@@ -903,8 +1049,10 @@ class TransferService:
         destination_has_later = FuelService.has_later_shift(db, to_shift)
         if (source_changed and source_has_later or destination_changed and destination_has_later) and not reconcile_downstream:
             raise ValueError(
-                "This correction would change fuel available to subsequent shifts; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(
+                    db, from_shift if source_changed and source_has_later else to_shift,
+                    "This transfer correction",
+                )
             )
 
         old_source_transaction = (
@@ -982,6 +1130,7 @@ class TransferService:
             transaction_type=FuelTransactionType.TRANSFER_IN.value,
             quantity=old_source_quantity,
             reference_type="TRANSFER_CORRECTION_REVERSAL",
+            transfer_id=transfer.id,
             reference_id=old_source_transaction.id,
             remarks=(
                 f"Reversal of transfer correction ledger entry "
@@ -1003,6 +1152,7 @@ class TransferService:
             transaction_type=FuelTransactionType.TRANSFER_OUT.value,
             quantity=new_initiated,
             reference_type="TRANSFER_CORRECTION",
+            transfer_id=transfer.id,
             reference_id=old_source_transaction.id,
             remarks=(
                 f"Corrected transfer #{transfer.id}: "
@@ -1025,6 +1175,7 @@ class TransferService:
                 transaction_type=FuelTransactionType.TRANSFER_OUT.value,
                 quantity=old_destination_quantity,
                 reference_type="TRANSFER_CORRECTION_REVERSAL",
+                transfer_id=transfer.id,
                 reference_id=old_destination_transaction.id,
                 remarks=(
                     f"Reversal of transfer correction ledger entry "
@@ -1047,6 +1198,7 @@ class TransferService:
                 transaction_type=FuelTransactionType.TRANSFER_IN.value,
                 quantity=new_received,
                 reference_type="TRANSFER_CORRECTION",
+                transfer_id=transfer.id,
                 reference_id=(
                     old_destination_transaction.id
                     if old_destination_transaction is not None

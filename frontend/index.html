@@ -4,91 +4,123 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
-    <link rel="stylesheet" href="/ui/css/style.css?v=global-toast-2" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fbf'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='700' font-size='14' fill='white' text-anchor='middle'%3EIF%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-23" />
   </head>
 
   <body>
     <div id="loginWrap">
-      <div class="login-box">
-        <div class="login-logo">Insite<span>Fuel</span></div>
-        <div class="login-sub">by Dharti · Fuel Monitoring V3</div>
+      <form class="login-box" onsubmit="event.preventDefault(); login();">
+        <div class="login-brand">
+          <div class="brand-mark" aria-hidden="true">IF</div>
+          <div>
+            <div class="login-logo">Insite<span>Fuel</span></div>
+            <div class="login-sub">Fuel monitoring · by Dharti</div>
+          </div>
+        </div>
 
-        <label>Username</label>
-        <input id="loginUser" autocomplete="username" />
+        <label for="loginUser">Username</label>
+        <input id="loginUser" autocomplete="username" autofocus />
 
-        <label>Password</label>
-        <input
-          id="loginPass"
-          type="password"
-          autocomplete="current-password"
-        />
+        <label for="loginPass">Password</label>
+        <input id="loginPass" type="password" autocomplete="current-password" />
 
-        <button onclick="login()">Sign In</button>
-        <div id="loginMsg"></div>
-      </div>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+        <div id="loginMsg" role="alert"></div>
+      </form>
     </div>
 
-    <div id="appWrap" class="hidden">
-      <div class="topbar">
-        <div class="topbar-brand">
-          Insite<span>Fuel</span> <small>V3</small>
+    <div id="appWrap" class="app-shell hidden">
+      <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+        <div class="sidebar-brand">
+          <div class="brand-mark" aria-hidden="true">IF</div>
+          <div class="brand-name">Insite<span>Fuel</span><span class="brand-sub">Fuel monitoring</span></div>
         </div>
-
-        <div class="topbar-right">
-          <div class="user-chip" id="userChip"></div>
-          <button class="btn btn-ghost" onclick="logout()">Sign Out</button>
+        <nav class="sidebar-nav">
+          <div class="nav-group">
+            <div class="nav-group-label">Operations</div>
+            <button class="nav-item tab-btn active" type="button" data-page="shift"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M3 22h12"/><path d="M6 9h6"/><path d="M15 12h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg><span>Fuel shift</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h13l-4-4"/><path d="M17 17H4l4 4"/></svg><span>Transfers</span></button>
+          </div>
+          <div class="nav-group nav-group-menu management-only">
+            <div class="nav-group-label">Management</div>
+            <button class="nav-group-toggle" type="button" aria-haspopup="true" aria-expanded="false" onclick="toggleNavGroup(this)"><span>Management</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+            <div class="nav-group-items">
+            <button class="nav-item tab-btn" type="button" data-page="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span>Dashboard</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="reports"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/></svg><span>Reports</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="charts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg><span>Charts</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="production"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 20h20"/><path d="M4 20V10l5 3V10l5 3V6l6 4v10"/></svg><span>Production</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="soundings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v14"/><path d="M8 12l4 4 4-4"/><path d="M4 20h16"/></svg><span>Soundings</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="masters"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Masters</span></button>
+            </div>
+          </div>
+          <!-- Top-bar mode only: frequent admin pages as direct links. -->
+          <div class="nav-group nav-quick admin-only">
+            <button class="nav-item tab-btn" type="button" data-page="adminShifts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="M9 15l2 2 4-4"/></svg><span>Shift management</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="audit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg><span>Audit log</span></button>
+          </div>
+          <div class="nav-group nav-group-menu admin-only">
+            <div class="nav-group-label">Administration</div>
+            <button class="nav-group-toggle" type="button" aria-haspopup="true" aria-expanded="false" onclick="toggleNavGroup(this)"><span>Admin</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+            <div class="nav-group-items">
+            <button class="nav-item tab-btn top-quick-dup" type="button" data-page="adminShifts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="M9 15l2 2 4-4"/></svg><span>Shift management</span></button>
+            <button class="nav-item tab-btn top-quick-dup" type="button" data-page="audit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg><span>Audit log</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="users"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg><span>Users & backup</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="iotInbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg><span>IoT inbox</span></button>
+            <button class="nav-item tab-btn" type="button" data-page="lubricants"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z"/></svg><span>Lubricants</span></button>
+            </div>
+          </div>
+        </nav>
+        <div class="sidebar-footer">InsiteFuel V3</div>
+        <div class="topbar-actions">
+          <button class="topbar-icon" type="button" title="Find the latest shift for each vessel" aria-label="Find shift" onclick="openLatestOpenShiftPicker()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span>Find shift</span></button>
+          <div class="account-menu" id="accountMenu">
+            <button class="account-trigger" type="button" aria-haspopup="true" aria-expanded="false" onclick="toggleAccountMenu()">
+              <span class="user-avatar" id="topUserAvatar" aria-hidden="true"></span>
+              <span class="account-name" id="topUserName"></span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="account-dropdown" role="menu">
+              <div class="account-head">
+                <span class="user-avatar" id="topUserAvatarLg" aria-hidden="true"></span>
+                <div>
+                  <div class="user-name" id="topUserFullName"></div>
+                  <span class="role-badge" id="topUserRole"></span>
+                </div>
+              </div>
+              <button class="menu-item" type="button" role="menuitem" onclick="closeNavMenus(); toggleNavLayout()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>Use sidebar navigation</button>
+              <button class="menu-item" type="button" role="menuitem" onclick="changeOwnPassword()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Change password</button>
+              <button class="menu-item" type="button" role="menuitem" onclick="logout()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>Sign out</button>
+            </div>
+          </div>
         </div>
-      </div>
+      </aside>
+      <div class="sidebar-backdrop" onclick="toggleSidebar(false)"></div>
 
-      <div class="tab-bar">
-        <button class="tab-btn active" data-page="shift">
-          Fuel Shift
-        </button>
-
-        <button class="tab-btn" data-page="transfers">
-          Transfers
-        </button>
-
-        <button class="tab-btn management-only" data-page="production">
-          Production
-        </button>
-
-        <button class="tab-btn management-only" data-page="soundings">
-          Soundings
-        </button>
-
-        <button class="tab-btn management-only" data-page="dashboard">
-          Dashboard
-        </button>
-
-        <button class="tab-btn management-only" data-page="reports">
-          Reports
-        </button>
-
-        <button class="tab-btn management-only" data-page="charts">
-          Charts
-        </button>
-
-        <button class="tab-btn management-only" data-page="masters">
-          Masters
-        </button>
-
-        <button class="tab-btn admin-only" data-page="users">
-          Users &amp; Backup
-        </button>
-
-        <button class="tab-btn admin-only" data-page="adminShifts">
-          Shift Management
-        </button>
-
-        <button class="tab-btn admin-only" data-page="audit">
-          Audit Log
-        </button>
-
-        <button class="tab-btn admin-only" data-page="iotInbox">
-          IoT Inbox
-        </button>
-      </div>
+      <div class="app-main">
+        <header class="app-header">
+          <button class="icon-btn" type="button" aria-label="Open navigation" onclick="toggleSidebar()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="page-heading">
+            <h1 class="page-title" id="pageTitle">Fuel shift</h1>
+            <div class="page-subtitle" id="pageSubtitle"></div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-ghost" type="button" title="Find the latest shift for each vessel" onclick="openLatestOpenShiftPicker()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span class="btn-label">Find shift</span></button>
+            <button class="btn btn-ghost layout-toggle" id="layoutToggle" type="button" onclick="toggleNavLayout()" title="Switch navigation layout" aria-label="Switch navigation layout">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path id="layoutToggleIcon" d="M3 9h18"/></svg>
+              <span class="btn-label" id="layoutToggleLabel">Sidebar</span>
+            </button>
+            <div class="user-menu">
+              <div class="user-avatar" id="userAvatar" aria-hidden="true"></div>
+              <div class="user-meta">
+                <div class="user-name" id="userName"></div>
+                <span class="role-badge" id="userRole"></span>
+              </div>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="changeOwnPassword()" title="Change your password">Password</button>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="logout()">Sign out</button>
+            </div>
+          </div>
+        </header>
 
       <main class="wrap">
         <div id="globalMsg"></div>
@@ -103,15 +135,15 @@
 
           <div class="card">
             <div class="section-head">
-              <span class="dot"></span>
-              1 — Open or load shift
+              <span class="step">1</span>
+              Open or load shift
             </div>
 
             <div class="grid">
 
               <div>
                 <label>Vessel</label>
-                <select id="shiftVessel"></select>
+                <select id="shiftVessel" data-vessel-select></select>
               </div>
 
               <div>
@@ -125,20 +157,24 @@
                   <option value="MORNING">Morning</option>
                   <option value="EVENING">Evening</option>
                 </select>
+                <label class="inline-check" id="singleShiftDayWrap" title="No evening shift is worked today. When the morning shift is closed, an empty evening shift is recorded and closed automatically.">
+                  <input id="singleShiftDay" type="checkbox" onchange="changeSingleShiftDay()">
+                  Only one shift today (no evening shift)
+                </label>
               </div>
 
               <div>
-                <label>Opening Fuel (L)</label>
+                <label>Opening fuel (L)</label>
                 <input
                   id="openingFuel"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                   readonly
                 >
               </div>
 
-              <div>
+              <div class="dredger-field hidden">
                 <label>Advancement (m)</label>
                 <input
                   id="advancementM"
@@ -148,8 +184,8 @@
                 >
               </div>
 
-              <div>
-                <label>Dredging Hours (hr)</label>
+              <div class="dredger-field hidden">
+                <label>Dredging hours (hr)</label>
                 <input
                   id="dredgingHours"
                   type="number"
@@ -161,55 +197,72 @@
             </div>
 
             <div class="flex mt8">
-              <button class="btn btn-primary" onclick="openShift()">
-                Open / Load Shift
+              <button class="btn btn-primary" onclick="startNextShift()" title="Load the vessel's open shift, or start the one after its latest closed shift">
+                Start / continue shift
+              </button>
+
+              <button class="btn" onclick="openShift()" title="Load the shift for the selected date and shift name">
+                Load selected shift
               </button>
 
               <button
                 id="changeOpeningFuelButton"
                 class="btn btn-ghost manager-only"
               >
-                Change Opening Fuel
+                Change opening fuel
               </button>
 
               <button
                 class="btn btn-ghost manager-only"
-                onclick="establishInitialOpening()"
+                onclick="addAdjustment()"
+                title="Add or remove fuel to match a physical count (Manager or Administrator)"
               >
-                Set Initial Opening
+                Add adjustment
               </button>
 
               <button
-                class="btn btn-ghost"
+                id="initialOpeningButton"
+                class="btn btn-ghost manager-only hidden"
+                onclick="establishInitialOpening()"
+              >
+                Set initial opening
+              </button>
+
+              <button
+                class="btn btn-ghost dredger-field hidden"
                 onclick="saveShiftProductionData()"
               >
-                Save Shift Data
+                Save dredging data
               </button>
 
               <button
                 class="btn btn-ghost"
                 onclick="loadShiftReport()"
               >
-                Refresh Report
+                Refresh
               </button>
             </div>
 
             <div class="note">
-              Opening fuel is automatically carried forward from the previous
-              shift. Only a Manager or Administrator may establish the
-              first-ever Morning opening.
+              <strong>Start / continue shift</strong> opens the vessel's current
+              shift, or starts the next one with opening fuel carried forward.
+              Use <strong>Load selected shift</strong> to look at an earlier
+              shift. A vessel's very first shift is set up by a Manager or
+              Administrator.
             </div>
 
-            <div id="shiftState" class="mt8"></div>
+            <div id="shiftState" class="shift-summary is-empty">Select a vessel, date and shift, then open or load it.</div>
           </div>
 
 
+          <div id="shiftLockBanner" class="callout-lock hidden" role="status"></div>
+
           <!-- 2. FUEL RECEIVED -->
 
-          <div class="card">
+          <div class="card" id="receiptCard">
             <div class="section-head">
-              <span class="dot"></span>
-              2 — Fuel Received
+              <span class="step">2</span>
+              Fuel received
             </div>
 
             <div class="grid">
@@ -220,14 +273,14 @@
                   id="receiptQty"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 >
               </div>
 
               <div>
-                <label>Fuel Received From</label>
+                <label>Fuel received from</label>
                 <select
-                  id="receiptSourceSelect"
+                  id="receiptSourceSelect" data-vessel-select
                   onchange="toggleManualFuelSource()"
                 >
                   <option value="">Select source</option>
@@ -236,7 +289,7 @@
               </div>
 
               <div id="manualFuelSourceWrap" class="hidden">
-                <label>Source Name</label>
+                <label>Source name</label>
                 <input
                   id="receiptSourceManual"
                   placeholder="Supplier, depot, barge or other source"
@@ -254,19 +307,19 @@
               class="btn btn-primary mt8"
               onclick="addReceipt()"
             >
-              Record Fuel Received
+              Record fuel received
             </button>
           </div>
 
 
           <!-- 3. ENGINE CONSUMPTION -->
 
-          <div class="card">
+          <div class="card" id="engineCard">
             <div class="section-head engine-section-head">
-              <span class="dot"></span>
-              <span>3 — Engine Consumption</span>
+              <span class="step">3</span>
+              <span>Engine consumption</span>
               <button class="btn btn-success btn-sm" onclick="addEngineRow()">
-                + Add Row
+                + Add engine row
               </button>
             </div>
 
@@ -278,7 +331,7 @@
 
             <div class="flex mt8">
               <button id="saveEngineEventsButton" class="btn btn-primary" onclick="addEngine()">
-                Save Engine Events
+                Save engine events
               </button>
             </div>
           </div>
@@ -288,8 +341,8 @@
 
           <div class="card">
             <div class="section-head">
-              <span class="dot"></span>
-              4 — Attachments
+              <span class="step">4</span>
+              Attachments
             </div>
 
             <div class="attachment-grid">
@@ -306,13 +359,13 @@
                   class="btn btn-ghost btn-sm mt8"
                   onclick="uploadShiftAttachment('bill')"
                 >
-                  Upload Bill
+                  Upload bill
                 </button>
               </div>
 
 
               <div class="attachment-item">
-                <label>Transfer Note</label>
+                <label>Transfer note</label>
                 <input
                   id="transferNoteFile"
                   type="file"
@@ -324,7 +377,7 @@
                   class="btn btn-ghost btn-sm mt8"
                   onclick="chooseTransferNoteFile()"
                 >
-                  Choose Transfer &amp; Upload Note
+                  Choose transfer &amp; upload note
                 </button>
               </div>
 
@@ -332,7 +385,7 @@
               <!-- SOUNDING REMAINS IN THE SHIFT ATTACHMENT SECTION -->
 
               <div class="attachment-item">
-                <label>Sounding Photo *</label>
+                <label>Sounding photo *</label>
 
                 <input
                   id="soundingFile"
@@ -344,7 +397,7 @@
                   class="btn btn-ghost btn-sm mt8"
                   onclick="uploadShiftAttachment('sounding')"
                 >
-                  Upload Sounding
+                  Upload sounding
                 </button>
               </div>
 
@@ -361,8 +414,8 @@
 
           <div class="card">
             <div class="section-head">
-              <span class="dot"></span>
-              5 — Close Shift
+              <span class="step">5</span>
+              Review and close shift
             </div>
 
             <div
@@ -374,7 +427,7 @@
 
             <div class="section-head">
               <span class="dot"></span>
-              Events Entered During Shift
+              Events entered during this shift
             </div>
 
             <div
@@ -382,11 +435,14 @@
               class="table-wrap"
             ></div>
 
+            <div id="closeChecklist" class="close-checklist mt8 hidden" aria-live="polite"></div>
+            <div id="shiftClosedNote" class="muted mt8 hidden">This shift is closed.</div>
             <button
+              id="closeShiftButton"
               class="btn btn-warn mt8"
               onclick="closeShift()"
             >
-              Close Shift
+              Close shift
             </button>
           </div>
 
@@ -403,7 +459,7 @@
             <button class="subtab-btn active" data-transfer-view="register">Transfer register</button>
             <button class="subtab-btn" data-transfer-view="issues">Fuel issues</button>
             <button class="subtab-btn admin-only" data-transfer-view="issue-report">Fuel issue report</button>
-            <button class="subtab-btn admin-only" data-transfer-view="report">Admin transfer report</button>
+            <button class="subtab-btn admin-only" data-transfer-view="report">Transfer report</button>
           </div>
 
           <div id="transferRegisterView">
@@ -423,16 +479,16 @@
 
               <div>
                 <label>Source vessel</label>
-                <select id="transferFrom"></select>
+                <select id="transferFrom" data-vessel-select></select>
               </div>
 
               <div>
                 <label>Destination vessel</label>
-                <select id="transferTo"></select>
+                <select id="transferTo" data-vessel-select></select>
               </div>
 
               <div>
-                <label>Transfer Date</label>
+                <label>Transfer date</label>
                 <input id="transferDate" type="date" />
               </div>
 
@@ -451,7 +507,7 @@
                   id="transferQty"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -494,11 +550,11 @@
               <div class="section-head"><span class="dot"></span>Issue fuel to an untracked vessel</div>
               <div class="note">The issue is deducted from the source shift only after an administrator approves it. No balance or shift is created for the receiving vessel.</div>
               <div class="grid">
-                <div><label>Source vessel</label><select id="issueSourceVessel"></select></div>
+                <div><label>Source vessel</label><select id="issueSourceVessel" data-vessel-select></select></div>
                 <div><label>Shift date</label><input id="issueDate" type="date" /></div>
                 <div><label>Shift</label><select id="issueShift"><option value="">Auto — Current Shift</option><option value="MORNING">Morning</option><option value="EVENING">Evening</option></select></div>
                 <div><label>Receiving vessel</label><input id="issueReceivingVessel" maxlength="200" /></div>
-                <div><label>Quantity (L)</label><input id="issueQuantity" type="number" min="0" step="0.001" /></div>
+                <div><label>Quantity (L)</label><input id="issueQuantity" type="number" min="0" step="0.01" /></div>
                 <div><label>Notes</label><input id="issueNotes" maxlength="1000" /></div>
               </div>
               <div id="issueShiftInfo" class="note">Select a source vessel to find its open shift.</div>
@@ -516,12 +572,11 @@
                 <div><label>Status</label>
                   <select id="transferReportStatus">
                     <option value="">All statuses</option>
-                    <option>INITIATED</option><option>RECEIVING_CONFIRMED</option>
-                    <option>MANAGER_REVIEW</option><option>APPROVED</option>
-                    <option>REJECTED</option><option>BALANCES_UPDATED</option>
+                    <option value="INITIATED">Initiated</option><option value="RECEIVING_CONFIRMED">Awaiting approval</option>
+                    <option value="BALANCES_UPDATED">Approved</option><option value="REJECTED">Rejected</option><option value="VOIDED">Voided</option>
                   </select>
                 </div>
-                <div><label>Vessel</label><select id="transferReportVessel"><option value="">All vessels</option></select></div>
+                <div><label>Vessel</label><select id="transferReportVessel" data-vessel-select><option value="">All vessels</option></select></div>
               </div>
               <button class="btn btn-primary mt8" onclick="loadTransferReport()">Apply filters</button>
               <button class="btn mt8" onclick="exportTransferReport()">Export CSV</button>
@@ -536,8 +591,8 @@
               <div class="grid">
                 <div><label>From shift date</label><input id="issueReportFrom" type="date" /></div>
                 <div><label>To shift date</label><input id="issueReportTo" type="date" /></div>
-                <div><label>Status</label><select id="issueReportStatus"><option value="">All statuses</option><option>PENDING</option><option>APPROVED</option><option>REJECTED</option></select></div>
-                <div><label>Source vessel</label><select id="issueReportVessel"><option value="">All vessels</option></select></div>
+                <div><label>Status</label><select id="issueReportStatus"><option value="">All statuses</option><option value="PENDING">Pending</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></div>
+                <div><label>Source vessel</label><select id="issueReportVessel" data-vessel-select><option value="">All vessels</option></select></div>
               </div>
               <button class="btn btn-primary mt8" onclick="loadFuelIssueReport()">Apply filters</button>
               <button class="btn mt8" onclick="exportFuelIssueReport()">Export CSV</button>
@@ -578,7 +633,7 @@
 
               <div>
                 <label>Vessel</label>
-                <select id="productionVessel"></select>
+                <select id="productionVessel" data-vessel-select></select>
               </div>
 
               <div>
@@ -595,7 +650,7 @@
                   id="productionAs"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -605,7 +660,7 @@
                   id="productionTrue"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -615,7 +670,7 @@
                   id="productionRate"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -659,18 +714,18 @@
           <div class="card">
             <div class="section-head">
               <span class="dot"></span>
-              Shift Soundings
+              Shift soundings
             </div>
 
             <div class="grid">
 
               <div>
                 <label>Vessel</label>
-                <select id="soundingVessel"></select>
+                <select id="soundingVessel" data-vessel-select></select>
               </div>
 
               <div>
-                <label>Shift Date</label>
+                <label>Shift date</label>
                 <input
                   id="soundingDate"
                   type="date"
@@ -692,7 +747,7 @@
               class="btn btn-primary mt8"
               onclick="loadSoundingShift()"
             >
-              Load Shift
+              Load shift
             </button>
 
             <div
@@ -705,7 +760,7 @@
           <div class="card">
             <div class="section-head">
               <span class="dot"></span>
-              Soundings for Selected Shift
+              Soundings for selected shift
             </div>
 
             <div
@@ -718,7 +773,7 @@
           <div class="card">
             <div class="section-head">
               <span class="dot"></span>
-              Missing / Due Soundings
+              Missing or due soundings
             </div>
 
             <div
@@ -769,7 +824,7 @@
 
               <div>
                 <label>Vessel (optional)</label>
-                <select id="dashVessel">
+                <select id="dashVessel" data-vessel-select>
                   <option value="">All vessels</option>
                 </select>
               </div>
@@ -890,7 +945,7 @@
               </div>
               <div>
                 <label for="shiftFuelReportVessel">Vessel</label>
-                <select id="shiftFuelReportVessel">
+                <select id="shiftFuelReportVessel" data-vessel-select>
                   <option value="">All vessels</option>
                 </select>
               </div>
@@ -919,7 +974,7 @@
 
             <div class="section-head">
               <span class="dot"></span>
-              Fuel Analytics
+              Fuel analytics
             </div>
 
             <div class="note">
@@ -930,7 +985,7 @@
             <div class="grid">
 
               <div>
-                <label>From Date</label>
+                <label>From date</label>
                 <input
                   id="chartFrom"
                   type="date"
@@ -938,7 +993,7 @@
               </div>
 
               <div>
-                <label>To Date</label>
+                <label>To date</label>
                 <input
                   id="chartTo"
                   type="date"
@@ -963,11 +1018,6 @@
 
               <label>Vessels</label>
 
-              <div class="section-head">
-                <span class="dot"></span>
-                SELECT VESSELS
-              </div>
-
               <div class="chart-vessel-toolbar">
 
                 <button
@@ -975,7 +1025,7 @@
                   class="btn btn-sm"
                   onclick="selectAllChartVessels()"
                 >
-                  Select All
+                  Select all
                 </button>
 
                 <button
@@ -983,7 +1033,7 @@
                   class="btn btn-sm"
                   onclick="clearChartVessels()"
                 >
-                  Clear All
+                  Clear all
                 </button>
 
                 <span
@@ -1009,7 +1059,7 @@
                 class="btn btn-primary"
                 onclick="loadCharts()"
               >
-                Update Charts
+                Update charts
               </button>
 
             </div>
@@ -1069,7 +1119,7 @@
               class="btn btn-primary mt8"
               onclick="createProject()"
             >
-              Add Project
+              Add project
             </button>
 
           </div>
@@ -1105,7 +1155,7 @@
 
             <div class="section-head">
               <span class="dot"></span>
-              Vessel Types
+              Vessel types
             </div>
 
             <div
@@ -1126,9 +1176,23 @@
               class="btn btn-primary mt8"
               onclick="createVesselType()"
             >
-              Add Vessel Type
+              Add vessel type
             </button>
 
+          </div>
+
+
+          <!-- LUBRICANTS (admin only) -->
+
+          <div class="card admin-only">
+            <div class="section-head"><span class="dot"></span>Lubricants</div>
+            <p class="muted">The lubricant types used across the fleet. Each vessel then picks the ones it carries on the Lubricants page.</p>
+            <div id="lubricantTypesList" class="table-wrap"></div>
+            <div class="grid mt8">
+              <div><label for="masterLubricantName">New lubricant</label><input id="masterLubricantName" maxlength="100" placeholder="e.g. Engine oil 15W40" /></div>
+              <div><label for="masterLubricantUnit">Unit</label><select id="masterLubricantUnit"><option value="L">Litres (L)</option><option value="kg">Kilograms (kg)</option></select></div>
+            </div>
+            <button class="btn btn-primary mt8" type="button" onclick="createLubricant()">Add lubricant</button>
           </div>
 
 
@@ -1200,7 +1264,7 @@
 
               <div>
                 <label>Vessel</label>
-                <select id="masterEquipmentVessel"></select>
+                <select id="masterEquipmentVessel" data-vessel-select></select>
               </div>
 
             </div>
@@ -1209,7 +1273,7 @@
               class="btn btn-primary mt8"
               onclick="createEquipment()"
             >
-              Add Equipment
+              Add equipment
             </button>
 
           </div>
@@ -1221,14 +1285,14 @@
 
             <div class="section-head">
               <span class="dot"></span>
-              Fuel Threshold
+              Fuel threshold
             </div>
 
             <div class="grid">
 
               <div>
                 <label>Vessel</label>
-                <select id="masterThresholdVessel"></select>
+                <select id="masterThresholdVessel" data-vessel-select></select>
               </div>
 
               <div>
@@ -1238,7 +1302,7 @@
                   id="masterThresholdValue"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -1248,7 +1312,7 @@
               class="btn btn-warn mt8"
               onclick="updateVesselThreshold()"
             >
-              Set Threshold
+              Set threshold
             </button>
 
           </div>
@@ -1266,7 +1330,7 @@
 
             <div class="section-head">
               <span class="dot"></span>
-              USERS
+              Users
             </div>
 
             <div class="flex mt8">
@@ -1292,14 +1356,14 @@
 
             <div class="section-head">
               <span class="dot"></span>
-              DATABASE BACKUP
+              Database backups
             </div>
 
             <button
               class="btn btn-primary"
               onclick="createBackup()"
             >
-              CREATE BACKUP
+              Create backup
             </button>
 
             <div
@@ -1354,7 +1418,7 @@
             <div class="grid">
               <div>
                 <label for="adminShiftVessel">Vessel</label>
-                <select id="adminShiftVessel"></select>
+                <select id="adminShiftVessel" data-vessel-select></select>
               </div>
               <div>
                 <label for="adminShiftFrom">From date</label>
@@ -1413,7 +1477,7 @@
                 </div>
                 <div>
                   <label for="adminOpeningFuelProposed">Proposed opening fuel (L)</label>
-                  <input id="adminOpeningFuelProposed" type="number" min="0" step="0.001">
+                  <input id="adminOpeningFuelProposed" type="number" min="0" step="0.01">
                 </div>
                 <div>
                   <label for="adminOpeningFuelReason">Correction reason</label>
@@ -1457,7 +1521,7 @@
               <label for="adminShiftCloseReason">Closing reason</label>
               <input id="adminShiftCloseReason" maxlength="1000">
               <button class="btn btn-warn mt8" onclick="closeAdminShift()">
-                Close Shift
+                Close shift
               </button>
             </div>
 
@@ -1484,7 +1548,7 @@
                 <div id="adminEngineEditorTitle" class="section-head">
                   Add engine event
                 </div>
-                <div class="grid">
+                <div class="grid engine-entry-fields">
                   <div>
                     <label for="adminEngineEquipment">Equipment</label>
                     <select id="adminEngineEquipment"></select>
@@ -1499,7 +1563,7 @@
                   </div>
                   <div>
                     <label for="adminEngineConsumption">Consumption (L)</label>
-                    <input id="adminEngineConsumption" type="number" min="0.001" step="0.001" oninput="calculateAdminEngineRate()">
+                    <input id="adminEngineConsumption" type="number" min="0.001" step="0.01" oninput="calculateAdminEngineRate()">
                   </div>
                   <div>
                     <label for="adminEngineRate">Calculated L/hr</label>
@@ -1555,15 +1619,15 @@
                 <div class="grid">
                   <div>
                     <label for="adminProductionAs">As-per quantity</label>
-                    <input id="adminProductionAs" type="number" min="0" step="0.001">
+                    <input id="adminProductionAs" type="number" min="0" step="0.01">
                   </div>
                   <div>
                     <label for="adminProductionTrue">True quantity</label>
-                    <input id="adminProductionTrue" type="number" min="0" step="0.001">
+                    <input id="adminProductionTrue" type="number" min="0" step="0.01">
                   </div>
                   <div>
                     <label for="adminProductionFuelRate">Fuel rate</label>
-                    <input id="adminProductionFuelRate" type="number" min="0" step="0.001">
+                    <input id="adminProductionFuelRate" type="number" min="0" step="0.01">
                   </div>
                   <div>
                     <label for="adminProductionRemarks">Remarks</label>
@@ -1597,7 +1661,7 @@
                 <span class="dot"></span>
                 Audit history
               </div>
-              <div id="adminShiftAudit" class="table-wrap"></div>
+              <div id="adminShiftAudit"></div>
             </div>
 
             <div id="adminReopenCard" class="card hidden">
@@ -1608,7 +1672,7 @@
               <label for="adminShiftReason">Correction reason</label>
               <textarea id="adminShiftReason" rows="3" maxlength="1000"></textarea>
               <button class="btn btn-primary mt8" onclick="reopenAdminShift()">
-                Reopen Shift
+                Reopen shift
               </button>
             </div>
           </div>
@@ -1633,10 +1697,10 @@
                 <label>Vessels</label>
                 <div class="chart-vessel-toolbar">
                   <button type="button" class="btn btn-sm" onclick="selectAllShiftArchiveVessels()">
-                    Select All
+                    Select all
                   </button>
                   <button type="button" class="btn btn-sm" onclick="clearShiftArchiveVessels()">
-                    Clear All
+                    Clear all
                   </button>
                   <span id="shiftArchiveVesselSummary" class="muted">No vessels selected.</span>
                 </div>
@@ -1660,128 +1724,81 @@
 
         <section id="audit" class="tabPage hidden">
 
-          <!-- AUDIT FILTERS -->
-
           <div class="card">
+            <div class="section-head">Find activity</div>
+            <p class="muted mb8">Every change is recorded here with who made it, when and why. Records can't be edited or deleted.</p>
 
-            <div class="section-head">
-              <span class="dot"></span>
-              Audit Log
-            </div>
-
-            <div class="note">
-              Administrative record of changes made to the system.
-              Audit records cannot be edited or deleted.
-            </div>
-
-            <div class="grid">
-
+            <div class="audit-filters">
               <div>
-                <label>Action</label>
-
-                <input
-                  id="auditAction"
-                  type="text"
-                  placeholder="e.g. CREATE_VESSEL"
-                >
-              </div>
-
-              <div>
-                <label>Entity</label>
-
-                <input
-                  id="auditEntity"
-                  type="text"
-                  placeholder="e.g. VESSEL"
-                >
-              </div>
-
-              <div>
-                <label>User</label>
-
-                <select id="auditUser">
-                  <option value="">All users</option>
+                <label for="auditCategory">Type of change</label>
+                <select id="auditCategory" onchange="loadAudit(true)">
+                  <option value="">All activity</option>
+                  <option value="corrections">Corrections only</option>
+                  <option value="shifts">Shifts</option>
+                  <option value="fuel">Fuel receipts &amp; balances</option>
+                  <option value="engine">Engine logs</option>
+                  <option value="transfers">Transfers</option>
+                  <option value="issues">Fuel issues</option>
+                  <option value="soundings">Soundings</option>
+                  <option value="production">Production</option>
+                  <option value="files">Files</option>
+                  <option value="masters">Setup (projects, sites, vessels)</option>
+                  <option value="lubricants">Lubricants</option>
+                  <option value="users">User accounts</option>
+                  <option value="access">Sign-ins</option>
+                  <option value="iot">IoT</option>
+                  <option value="system">System</option>
                 </select>
               </div>
-
               <div>
-                <label>Entity ID</label>
-
-                <input
-                  id="auditEntityId"
-                  type="number"
-                  min="1"
-                  placeholder="Optional"
-                >
+                <label for="auditVessel">Vessel</label>
+                <select id="auditVessel" data-vessel-select onchange="loadAudit(true)">
+                  <option value="">All vessels</option>
+                </select>
               </div>
-
+              <div>
+                <label for="auditUser">Done by</label>
+                <select id="auditUser" onchange="loadAudit(true)">
+                  <option value="">Everyone</option>
+                </select>
+              </div>
+              <div>
+                <label for="auditFrom">From</label>
+                <input id="auditFrom" type="date" onchange="loadAudit(true)">
+              </div>
+              <div>
+                <label for="auditTo">To</label>
+                <input id="auditTo" type="date" onchange="loadAudit(true)">
+              </div>
+              <div class="audit-search">
+                <label for="auditSearch">Search reasons and details</label>
+                <input id="auditSearch" type="search" placeholder="e.g. wrong quantity, Transfer #12" onkeydown="if(event.key === 'Enter') loadAudit(true)">
+              </div>
             </div>
-
 
             <div class="flex mt8">
-
-              <button
-                class="btn btn-primary"
-                onclick="loadAudit(true)"
-              >
-                Apply Filters
-              </button>
-
-              <button
-                class="btn btn-ghost"
-                onclick="clearAuditFilters()"
-              >
-                Clear
-              </button>
-
-              <button
-                class="btn btn-ghost"
-                onclick="loadAudit()"
-              >
-                Refresh
-              </button>
-
+              <button class="btn btn-primary" onclick="loadAudit(true)">Search</button>
+              <button class="btn btn-ghost" onclick="clearAuditFilters()">Clear filters</button>
             </div>
-
           </div>
 
-
-          <!-- AUDIT TABLE -->
-
           <div class="card">
-
-            <div class="section-head">
-              <span class="dot"></span>
-              Audit Records
-            </div>
-
-            <div
-              id="auditStatus"
-              class="muted mb8"
-            ></div>
-
-            <div
-              id="auditList"
-              class="table-wrap"
-            ></div>
-
-            <div
-              id="auditPagination"
-              class="flex mt8"
-            ></div>
-
+            <div class="section-head">Activity</div>
+            <div id="auditStatus" class="muted mb8"></div>
+            <div id="auditList"></div>
+            <div id="auditPagination" class="flex mt8"></div>
           </div>
 
         </section>
 
         <section id="iotInbox" class="tabPage hidden">
           <div class="card">
-            <div class="section-head"><span class="dot"></span>IoT Payload Inbox</div>
+            <div class="section-head"><span class="dot"></span>IoT payload inbox</div>
             <p class="muted">Review received data, resolve vessel and equipment mappings, then apply supported payloads.</p>
             <div class="grid">
               <div><label for="iotStatusFilter">Status</label><select id="iotStatusFilter">
-                <option value="">All statuses</option><option>AWAITING_MAPPING</option><option>READY</option>
-                <option>PROCESSED</option><option>DUPLICATE</option><option value="REJECTED">REJECTED / FAILED</option>
+                <option value="">All statuses</option><option value="AWAITING_MAPPING">Awaiting mapping</option><option value="READY">Ready</option>
+                <option value="PROCESSED">Processed</option><option value="DUPLICATE">Duplicate</option><option value="REJECTED">Rejected / failed</option>
               </select></div>
               <div class="flex" style="align-items:end"><button class="btn btn-primary" onclick="loadIotPayloads()">Refresh</button></div>
             </div>
@@ -1791,9 +1808,62 @@
           <div id="iotPayloadDetail"></div>
         </section>
 
-      </main>
+        <section id="lubricants" class="tabPage hidden">
+          <div class="card">
+            <div class="section-head"><span class="dot"></span>Vessel</div>
+            <div class="grid">
+              <div><label for="lubVessel">Vessel</label><select id="lubVessel" data-vessel-select onchange="loadLubricantVessel()"></select></div>
+              <div class="flex" style="align-items:end">
+                <button class="btn" type="button" onclick="addLubricantToVessel()">Add lubricant to vessel</button>
+              </div>
+            </div>
+            <div id="lubBalances" class="table-wrap mt8"></div>
+          </div>
 
-      <button class="latest-shift-fab" type="button" title="Find the latest vessel shift" aria-label="Find the latest vessel shift" onclick="openLatestOpenShiftPicker()"><span class="latest-shift-fab-icon" aria-hidden="true"></span><span class="latest-shift-fab-label" aria-hidden="true">SHIFT</span></button>
+          <div class="card">
+            <div class="section-head"><span class="dot"></span>Record a change</div>
+            <p class="muted">Record lubricant received, used, moved to another vessel or corrected after a stock check. It takes effect at once.</p>
+            <div class="grid">
+              <div><label for="lubEntryDate">Date</label><input id="lubEntryDate" type="date" /></div>
+              <div><label for="lubEntryLubricant">Lubricant</label><select id="lubEntryLubricant"></select></div>
+              <div><label for="lubEntryKind">Change</label><select id="lubEntryKind" onchange="updateLubricantEntryForm()">
+                <option value="CONSUMPTION">Consumed</option>
+                <option value="RECEIPT">Received</option>
+                <option value="TRANSFER">Transferred to another vessel</option>
+                <option value="ADJUSTMENT_IN">Adjustment + (stock found)</option>
+                <option value="ADJUSTMENT_OUT">Adjustment &minus; (stock missing)</option>
+              </select></div>
+              <div><label for="lubEntryQuantity">Quantity</label><input id="lubEntryQuantity" type="number" min="0" step="0.01" placeholder="0" /></div>
+              <div id="lubEntryToWrap" class="hidden"><label for="lubEntryTo">To vessel</label><select id="lubEntryTo" data-vessel-select></select></div>
+              <div><label for="lubEntryRemarks">Remarks <span class="muted">(optional)</span></label><input id="lubEntryRemarks" maxlength="500" placeholder="e.g. Engine oil top-up" /></div>
+            </div>
+            <button class="btn btn-primary mt8" type="button" onclick="recordLubricantChange()">Record change</button>
+          </div>
+
+          <div class="card">
+            <div class="section-head"><span class="dot"></span>Register</div>
+            <div class="grid">
+              <div><label for="lubFrom">From</label><input id="lubFrom" type="date" /></div>
+              <div><label for="lubTo">To</label><input id="lubTo" type="date" /></div>
+              <div><label for="lubRegisterLubricant">Lubricant</label><select id="lubRegisterLubricant" onchange="renderLubricantRegister()"><option value="">All lubricants</option></select></div>
+              <div><label for="lubRegisterView">Layout</label><select id="lubRegisterView" onchange="changeLubricantRegisterView()">
+                <option value="stacked">One table per lubricant</option>
+                <option value="wide">Side by side (as in Excel)</option>
+              </select></div>
+              <div class="flex" style="align-items:end">
+                <button class="btn btn-primary" type="button" onclick="loadLubricantRegister()">Show</button>
+                <button class="btn" type="button" onclick="exportLubricantRegister()">Export Excel…</button>
+              </div>
+            </div>
+            <div id="lubRegister" class="lub-stack mt8"></div>
+            <div class="section-head mt12"><span class="dot"></span>Entries</div>
+            <p class="muted">Every change in the period. A wrong entry is voided, which records a reversal; nothing is deleted.</p>
+            <div id="lubEntries" class="table-wrap mt8"></div>
+          </div>
+        </section>
+
+      </main>
+      </div>
       <div id="latestShiftModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="latestShiftTitle" onclick="if(event.target === this) closeLatestOpenShiftPicker()">
         <div class="modal latest-shift-modal">
           <div class="modal-title" id="latestShiftTitle">Latest shift by vessel</div>
@@ -1817,7 +1887,27 @@
       </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="/ui/js/app.js?v=transfer-note-picker-global-toast-2"></script>
+    <!-- Chart.js 4.6.3 (MIT), served locally so charts work without internet access. -->
+    <script src="/ui/vendor/chart-4.6.3.umd.min.js"></script>
+    <!-- Classic scripts sharing one global scope (the page uses inline onclick
+         handlers). Order matters: core.js first, main.js last. -->
+    <script src="/ui/js/core.js?v=ui-refine-23"></script>
+    <script src="/ui/js/vessel-picker.js?v=ui-refine-23"></script>
+    <script src="/ui/js/datetime24.js?v=ui-refine-23"></script>
+    <script src="/ui/js/shift.js?v=ui-refine-23"></script>
+    <script src="/ui/js/transfers.js?v=ui-refine-23"></script>
+    <script src="/ui/js/production.js?v=ui-refine-23"></script>
+    <script src="/ui/js/attachments.js?v=ui-refine-23"></script>
+    <script src="/ui/js/soundings.js?v=ui-refine-23"></script>
+    <script src="/ui/js/dashboard.js?v=ui-refine-23"></script>
+    <script src="/ui/js/reports.js?v=ui-refine-23"></script>
+    <script src="/ui/js/charts.js?v=ui-refine-23"></script>
+    <script src="/ui/js/masters.js?v=ui-refine-23"></script>
+    <script src="/ui/js/admin-shifts.js?v=ui-refine-23"></script>
+    <script src="/ui/js/audit.js?v=ui-refine-23"></script>
+    <script src="/ui/js/users.js?v=ui-refine-23"></script>
+    <script src="/ui/js/iot.js?v=ui-refine-23"></script>
+    <script src="/ui/js/lubricants.js?v=ui-refine-23"></script>
+    <script src="/ui/js/main.js?v=ui-refine-23"></script>
   </body>
 </html>

@@ -5,14 +5,16 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
-from backend.dependencies import get_current_user
-from backend.models.user import User
+from backend.dependencies import get_current_user, require_roles
+from backend.models.user import User, UserRole
 from backend.services.export_service import ExportService
 
 
+# Fleet-wide figures are for managers and administrators only.
 router = APIRouter(
     prefix="/api/export",
     tags=["Export"],
+    dependencies=[Depends(require_roles(UserRole.MANAGER))],
 )
 
 

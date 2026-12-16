@@ -124,7 +124,7 @@ class ShiftCreationRulesTest(unittest.TestCase):
         evening = self._new_shift(self.D1, "EVENING")
         self._close(evening)
         FuelService.reopen_shift(self.db, self.morning.id, 1, "fix receipt")
-        with self.assertRaisesRegex(ValueError, "later shifts exist"):
+        with self.assertRaisesRegex(ValueError, "subsequent shifts"):
             FuelService.add_transaction(
                 self.db, self.vessel_id, self.D1, "MORNING",
                 FuelTransactionType.RECEIPT, Decimal("10"), 1,

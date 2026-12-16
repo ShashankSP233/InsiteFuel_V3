@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Numeric, String, Integer, true
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Numeric, String, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base
@@ -85,6 +85,25 @@ class FuelTransaction(Base):
 
     reference_id: Mapped[int | None] = mapped_column(
         nullable=True,
+    )
+
+    # The transfer this row belongs to. Filled for rows written since the
+    # ledger-links migration; older transfer rows are traced through
+    # reference_type / reference_id (see services/transfer_ledger.py).
+    transfer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("transfers.id"),
+        nullable=True,
+        index=True,
+    )
+
+    # Set on a reversal row: the row it cancels. A reversal has the same type,
+    # direction and quantity as that row and the opposite effect. A row can be
+    # reversed at most once. NULL (every older row) means "not a reversal".
+    reverses_transaction_id: Mapped[int | None] = mapped_column(
+        ForeignKey("fuel_transactions.id"),
+        nullable=True,
+        index=True,
+        unique=True,
     )
 
     transaction_date: Mapped[datetime] = mapped_column(

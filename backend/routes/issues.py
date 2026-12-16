@@ -1,7 +1,6 @@
 import csv
 import io
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
@@ -15,6 +14,8 @@ from backend.models.vessel import Vessel
 from backend.models.user import User, UserRole
 from backend.schemas.issue import FuelIssueCreate, FuelIssueResponse, FuelIssueReview
 from backend.services.issue_service import IssueService
+from backend.services.impact_service import preview_response
+from backend.services.number_format import two_dp
 
 router = APIRouter(prefix="/api/issues", tags=["Fuel issues"])
 
@@ -85,7 +86,7 @@ def export_admin_issue_report(
         return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
     for row in rows:
         values = [row[key] for key in fields]
-        values[5] = str(Decimal(values[5]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        values[5] = two_dp(values[5])
         writer.writerow([safe_cell(value) for value in values])
     suffix = f"_{from_date}_{to_date}" if from_date and to_date else ""
     return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
@@ -101,17 +102,13 @@ def create_issue(data: FuelIssueCreate, db: Session = Depends(get_db),
                          UserRole.OPERATOR,
                      )
                  )):
-    try:
-        issue = IssueService.create(db, vessel_id=data.vessel_id, shift_id=data.shift_id,
-                                    receiving_vessel=data.receiving_vessel,
-                                    quantity=data.quantity, notes=data.notes,
-                                    user_id=current_user.id)
-        db.commit()
-        db.refresh(issue)
-        return issue
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    issue = IssueService.create(db, vessel_id=data.vessel_id, shift_id=data.shift_id,
+                                receiving_vessel=data.receiving_vessel,
+                                quantity=data.quantity, notes=data.notes,
+                                user_id=current_user.id)
+    db.commit()
+    db.refresh(issue)
+    return issue
 
 
 @router.get("", response_model=list[FuelIssueResponse])
@@ -120,29 +117,27 @@ def list_issues(db: Session = Depends(get_db), current_user: User = Depends(get_
 
 
 @router.post("/{issue_id}/approve", response_model=FuelIssueResponse)
-def approve_issue(issue_id: int, data: FuelIssueReview, db: Session = Depends(get_db),
-                  current_user: User = Depends(require_roles(UserRole.ADMIN))):
-    try:
-        issue = IssueService.review(db, issue_id=issue_id, approved=True,
-                                    reviewer_id=current_user.id, remark=data.admin_remark,
-                                    reconcile_downstream=data.reconcile_downstream)
-        db.commit()
-        db.refresh(issue)
-        return issue
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+def approve_issue(issue_id: int, data: FuelIssueReview, dry_run: bool = False,
+                  db: Session = Depends(get_db),
+                  current_user: User = Depends(require_roles(UserRole.MANAGER))):
+    def action():
+        return IssueService.review(db, issue_id=issue_id, approved=True,
+                                   reviewer_id=current_user.id, remark=data.admin_remark,
+                                   reconcile_downstream=data.reconcile_downstream or dry_run)
+
+    if dry_run:
+        return preview_response(db, action)
+    issue = action()
+    db.commit()
+    db.refresh(issue)
+    return issue
 
 
 @router.post("/{issue_id}/reject", response_model=FuelIssueResponse)
 def reject_issue(issue_id: int, data: FuelIssueReview, db: Session = Depends(get_db),
-                 current_user: User = Depends(require_roles(UserRole.ADMIN))):
-    try:
-        issue = IssueService.review(db, issue_id=issue_id, approved=False,
-                                    reviewer_id=current_user.id, remark=data.admin_remark)
-        db.commit()
-        db.refresh(issue)
-        return issue
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+                 current_user: User = Depends(require_roles(UserRole.MANAGER))):
+    issue = IssueService.review(db, issue_id=issue_id, approved=False,
+                                reviewer_id=current_user.id, remark=data.admin_remark)
+    db.commit()
+    db.refresh(issue)
+    return issue

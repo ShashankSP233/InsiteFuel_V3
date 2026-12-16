@@ -205,13 +205,20 @@ Configure the database connection.
 Example:
 
 ```env
-APP_NAME=InsiteFuel V3
-DEBUG=true
-
+INSITEFUEL_APP_NAME=InsiteFuel V3
+INSITEFUEL_DEBUG=false
 INSITEFUEL_DATABASE_URL=postgresql+psycopg://postgres:YOUR_PASSWORD@localhost:5432/insitefuel_v3
+# Needed for backups from the app if pg_dump is not on PATH:
+INSITEFUEL_PG_DUMP_PATH=C:/Program Files/PostgreSQL/18/bin/pg_dump.exe
 ```
 
-Replace `YOUR_PASSWORD` with the PostgreSQL password.
+Replace `YOUR_PASSWORD` with the PostgreSQL password, and the PostgreSQL
+version in the `pg_dump` path with the installed one. Every setting starts
+with `INSITEFUEL_`; `.env.example` and the README list the rest.
+
+After the first start, sign in as `admin` with the password
+`ChangeMe@2026!` (or `INSITEFUEL_BOOTSTRAP_ADMIN_PASSWORD` if you set it)
+and **change it at once** from the account menu → Change password.
 
 ## Important
 
@@ -626,21 +633,12 @@ rather than the real server `.env`.
 
 The PostgreSQL database contains the application's operational data.
 
-Before significant database changes or migrations, create a PostgreSQL backup.
+Before updates and migrations, make a backup in the app: sign in as an
+administrator, open **Users & backup** and press **Create backup**. The zip
+holds the database dump and all attachments; the newest 30 are kept in
+`storage\backups`. Copy them off the server regularly.
 
-Example:
-
-```powershell
-pg_dump -U postgres -d insitefuel_v3 -F c -f insitefuel_backup.dump
-```
-
-Restore example:
-
-```powershell
-pg_restore -U postgres -d insitefuel_v3 insitefuel_backup.dump
-```
-
-Use an appropriate backup location and retention policy for the server.
+The README's "Backups and restore" section has the restore steps.
 
 ---
 
@@ -782,7 +780,7 @@ InsiteFuel/
 ├── requirements.txt
 ├── start.bat
 ├── README.md
-└── SETUP.md
+└── setup.md
 ```
 
 ---

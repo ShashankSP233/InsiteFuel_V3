@@ -9,7 +9,6 @@ from backend.models.project import Project
 from backend.models.vessel import Vessel
 from backend.models.equipment import Equipment
 from backend.models.shift import Shift
-from backend.models.transfer import TransferStatus
 
 from backend.services.user_service import create_user
 from backend.services.fuel_service import FuelService
@@ -398,12 +397,6 @@ def create_transfer_demo(
         received_quantity=Decimal("285.000"),
         received_by_user_id=operator1.id,
         notes="15 litres seed transfer loss",
-    )
-
-    TransferService.submit_for_manager_review(
-        db=db,
-        transfer_id=transfer.id,
-        submitted_by_user_id=operator1.id,
     )
 
     TransferService.approve_transfer(

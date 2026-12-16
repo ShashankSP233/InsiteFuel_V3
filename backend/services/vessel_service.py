@@ -177,7 +177,7 @@ def create_vessel(
         db,
         user_id=created_by_user_id,
         action="CREATE_VESSEL",
-        entity="Vessel",
+        entity="vessels",
         entity_id=vessel.id,
         new_values={
             "project_id": vessel.project_id,
@@ -357,7 +357,7 @@ def update_vessel(
         db,
         user_id=updated_by_user_id,
         action="UPDATE_VESSEL",
-        entity="Vessel",
+        entity="vessels",
         entity_id=vessel.id,
         old_values=old_values,
         new_values=new_values,
@@ -368,7 +368,7 @@ def update_vessel(
             db,
             user_id=updated_by_user_id,
             action="MOVE_VESSEL_SITE",
-            entity="Vessel",
+            entity="vessels",
             entity_id=vessel.id,
             old_values={
                 "project_id": old_values["project_id"],
@@ -386,7 +386,7 @@ def update_vessel(
             db,
             user_id=updated_by_user_id,
             action="MOVE_VESSEL_PROJECT",
-            entity="Vessel",
+            entity="vessels",
             entity_id=vessel.id,
             old_values={
                 "project_id": old_values["project_id"],
@@ -424,7 +424,7 @@ def update_fuel_threshold(
         db,
         user_id=updated_by_user_id,
         action="UPDATE_VESSEL_FUEL_THRESHOLD",
-        entity="Vessel",
+        entity="vessels",
         entity_id=vessel.id,
         old_values={
             "fuel_threshold_litres": str(old_value),

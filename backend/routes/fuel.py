@@ -1,8 +1,8 @@
 from datetime import date
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftName, ShiftStatus
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.dependencies import db_session, get_current_user, require_roles
@@ -22,12 +22,15 @@ from backend.schemas.fuel import (
     ShiftBalanceResponse,
     ShiftCloseResponse,
     ShiftOpenRequest,
+    SingleShiftDayUpdate,
     ShiftProductionDataUpdate,
     ShiftReopenRequest,
     ShiftReportResponse,
     ShiftResponse,
 )
 from backend.services.fuel_service import FuelService
+from backend.services.impact_service import preview_response
+from backend.services.ownership import ensure_can_correct, is_admin
 
 
 router = APIRouter(
@@ -60,7 +63,7 @@ def get_shift(
             detail="Shift not found.",
         )
 
-    return shift
+    return FuelService.annotate_later_shift(db, shift)
 
 
 @router.get("/latest-shifts")
@@ -68,19 +71,30 @@ def list_latest_vessel_shifts(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """List accessible vessels and each vessel's latest shift, if any."""
-    accessible_vessels = db.scalars(
-        select(Vessel).order_by(Vessel.name.asc())
-    ).all()
-    shift_rows = db.execute(
-        select(Shift, Vessel.name)
-        .join(Vessel, Vessel.id == Shift.vessel_id)
-        .order_by(Vessel.id.asc(), Shift.shift_date.desc(), Shift.id.desc())
-    ).all()
+    """List accessible vessels and each vessel's latest shift, if any.
 
-    latest_by_vessel: dict[int, Shift] = {}
-    for shift, _ in shift_rows:
-        latest_by_vessel.setdefault(shift.vessel_id, shift)
+    "Latest" follows the shift chain: a date's EVENING comes after its MORNING.
+    """
+    ranked = (
+        select(
+            Shift.id.label("shift_id"),
+            func.row_number().over(
+                partition_by=Shift.vessel_id,
+                order_by=(
+                    Shift.shift_date.desc(),
+                    FuelService.shift_rank_expression().desc(),
+                    Shift.id.desc(),
+                ),
+            ).label("row_num"),
+        )
+    ).subquery()
+    latest_by_vessel = {
+        shift.vessel_id: shift
+        for shift in db.scalars(
+            select(Shift).join(ranked, ranked.c.shift_id == Shift.id).where(ranked.c.row_num == 1)
+        ).all()
+    }
+    accessible_vessels = db.scalars(select(Vessel).order_by(Vessel.name.asc())).all()
 
     return [
         {
@@ -115,7 +129,7 @@ def list_admin_shifts(
             detail="From date cannot be after to date.",
         )
 
-    if shift_status and shift_status.upper() not in {"OPEN", "CLOSED"}:
+    if shift_status and shift_status.upper() not in {ShiftStatus.OPEN, ShiftStatus.CLOSED}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Shift status must be OPEN or CLOSED.",
@@ -130,7 +144,7 @@ def list_admin_shifts(
         statement = statement.where(Shift.vessel_id == vessel_id)
     if shift_name:
         normalized_name = shift_name.upper()
-        if normalized_name not in {"MORNING", "EVENING"}:
+        if normalized_name not in {ShiftName.MORNING, ShiftName.EVENING}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Shift name must be MORNING or EVENING.",
@@ -154,61 +168,18 @@ def establish_initial_opening(
         require_roles(UserRole.MANAGER)
     ),
 ):
-    try:
-        shift = FuelService.establish_initial_opening_fuel(
-            db=db,
-            vessel_id=payload.vessel_id,
-            shift_date=payload.shift_date,
-            opening_fuel=payload.opening_fuel,
-            created_by_user_id=current_user.id,
-        )
+    shift = FuelService.establish_initial_opening_fuel(
+        db=db,
+        vessel_id=payload.vessel_id,
+        shift_date=payload.shift_date,
+        opening_fuel=payload.opening_fuel,
+        created_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(shift)
+    db.commit()
+    db.refresh(shift)
 
-        return shift
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
-
-@router.get(
-    "/shift/balance",
-    response_model=ShiftBalanceResponse,
-)
-def get_shift_balance(
-    shift_id: int,
-    db: Session = Depends(db_session),
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        balance = FuelService.calculate_shift_balance(
-            db=db,
-            shift_id=shift_id,
-        )
-
-        shift = db.get(Shift, shift_id)
-
-        if shift is None:
-            raise ValueError("Shift not found.")
-
-        return ShiftBalanceResponse(
-            shift_id=shift.id,
-            vessel_id=shift.vessel_id,
-            shift_date=shift.shift_date,
-            shift_name=shift.shift_name,
-            **balance,
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        )
+    return shift
 
 
 @router.post(
@@ -220,29 +191,21 @@ def record_receipt(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        transaction = FuelService.record_receipt(
-            db=db,
-            vessel_id=payload.vessel_id,
-            shift_date=payload.shift_date,
-            shift_name=payload.shift_name,
-            quantity=payload.quantity,
-            created_by_user_id=current_user.id,
-            remarks=payload.remarks,
-            source_vessel_id=payload.source_vessel_id,
-            fuel_source=payload.fuel_source,
-        )
-        db.commit()
-        db.refresh(transaction)
+    transaction = FuelService.record_receipt(
+        db=db,
+        vessel_id=payload.vessel_id,
+        shift_date=payload.shift_date,
+        shift_name=payload.shift_name,
+        quantity=payload.quantity,
+        created_by_user_id=current_user.id,
+        remarks=payload.remarks,
+        source_vessel_id=payload.source_vessel_id,
+        fuel_source=payload.fuel_source,
+    )
+    db.commit()
+    db.refresh(transaction)
 
-        return transaction
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transaction
 
 
 @router.post(
@@ -264,32 +227,29 @@ def record_adjustment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Adjustment direction must be IN or OUT.",
         )
-
-    try:
-        transaction = FuelService.record_adjustment(
-            db=db,
-            vessel_id=payload.vessel_id,
-            shift_date=payload.shift_date,
-            shift_name=payload.shift_name,
-            quantity=payload.quantity,
-            direction=AdjustmentDirection(
-                payload.adjustment_direction
-            ),
-            created_by_user_id=current_user.id,
-            remarks=payload.remarks,
-        )
-
-        db.commit()
-        db.refresh(transaction)
-
-        return transaction
-
-    except ValueError as exc:
-        db.rollback()
+    if not (payload.remarks or "").strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            detail="A reason is required for an adjustment.",
         )
+
+    transaction = FuelService.record_adjustment(
+        db=db,
+        vessel_id=payload.vessel_id,
+        shift_date=payload.shift_date,
+        shift_name=payload.shift_name,
+        quantity=payload.quantity,
+        direction=AdjustmentDirection(
+            payload.adjustment_direction
+        ),
+        created_by_user_id=current_user.id,
+        remarks=payload.remarks,
+    )
+
+    db.commit()
+    db.refresh(transaction)
+
+    return transaction
 
 
 @router.post(
@@ -301,23 +261,16 @@ def close_shift(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        shift = FuelService.close_shift(
-            db=db,
-            shift_id=shift_id,
-        )
+    shift = FuelService.close_shift(
+        db=db,
+        shift_id=shift_id,
+        closed_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(shift)
+    db.commit()
+    db.refresh(shift)
 
-        return shift
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return shift
 
 
 @router.post(
@@ -330,25 +283,17 @@ def reopen_shift(
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        shift = FuelService.reopen_shift(
-            db=db,
-            shift_id=shift_id,
-            reopened_by_user_id=current_user.id,
-            reason=payload.reason,
-        )
+    shift = FuelService.reopen_shift(
+        db=db,
+        shift_id=shift_id,
+        reopened_by_user_id=current_user.id,
+        reason=payload.reason,
+    )
 
-        db.commit()
-        db.refresh(shift)
+    db.commit()
+    db.refresh(shift)
 
-        return shift
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return shift
 
 
 @router.post(
@@ -361,22 +306,15 @@ def admin_close_shift(
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        shift = FuelService.close_shift(
-            db=db,
-            shift_id=shift_id,
-            closed_by_user_id=current_user.id,
-            reason=payload.reason,
-        )
-        db.commit()
-        db.refresh(shift)
-        return shift
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    shift = FuelService.close_shift(
+        db=db,
+        shift_id=shift_id,
+        closed_by_user_id=current_user.id,
+        reason=payload.reason,
+    )
+    db.commit()
+    db.refresh(shift)
+    return shift
 
 
 @router.put(
@@ -389,26 +327,18 @@ def update_shift_production_data(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        shift = FuelService.update_shift_production_data(
-            db=db,
-            shift_id=shift_id,
-            advancement_m=payload.advancement_m,
-            dredging_hours=payload.dredging_hours,
-            updated_by_user_id=current_user.id,
-        )
+    shift = FuelService.update_shift_production_data(
+        db=db,
+        shift_id=shift_id,
+        advancement_m=payload.advancement_m,
+        dredging_hours=payload.dredging_hours,
+        updated_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(shift)
+    db.commit()
+    db.refresh(shift)
 
-        return shift
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return shift
 
 
 @router.put(
@@ -421,35 +351,28 @@ def admin_update_shift_operational_data(
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        shift = db.get(Shift, shift_id)
-        if shift is None:
-            raise ValueError("Shift not found.")
-        shift = FuelService.update_shift_production_data(
-            db=db,
-            shift_id=shift_id,
-            advancement_m=(
-                payload.advancement_m
-                if "advancement_m" in payload.model_fields_set
-                else shift.advancement_m
-            ),
-            dredging_hours=(
-                payload.dredging_hours
-                if "dredging_hours" in payload.model_fields_set
-                else shift.dredging_hours
-            ),
-            updated_by_user_id=current_user.id,
-            correction_reason=payload.reason,
-        )
-        db.commit()
-        db.refresh(shift)
-        return shift
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    shift = db.get(Shift, shift_id)
+    if shift is None:
+        raise ValueError("Shift not found.")
+    shift = FuelService.update_shift_production_data(
+        db=db,
+        shift_id=shift_id,
+        advancement_m=(
+            payload.advancement_m
+            if "advancement_m" in payload.model_fields_set
+            else shift.advancement_m
+        ),
+        dredging_hours=(
+            payload.dredging_hours
+            if "dredging_hours" in payload.model_fields_set
+            else shift.dredging_hours
+        ),
+        updated_by_user_id=current_user.id,
+        correction_reason=payload.reason,
+    )
+    db.commit()
+    db.refresh(shift)
+    return shift
 
 
 @router.patch(
@@ -459,26 +382,25 @@ def admin_update_shift_operational_data(
 def admin_correct_opening(
     shift_id: int,
     payload: OpeningFuelCorrection,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        shift = FuelService.correct_admin_opening_fuel(
+    def action():
+        return FuelService.correct_admin_opening_fuel(
             db=db,
             shift_id=shift_id,
             new_opening_fuel=payload.opening_fuel,
             corrected_by_user_id=current_user.id,
             reason=payload.reason,
         )
-        db.commit()
-        db.refresh(shift)
-        return shift
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+
+    if dry_run:
+        return preview_response(db, action)
+    shift = action()
+    db.commit()
+    db.refresh(shift)
+    return shift
 
 
 @router.patch(
@@ -493,26 +415,18 @@ def correct_opening(
         require_roles(UserRole.MANAGER)
     ),
 ):
-    try:
-        shift = FuelService.correct_opening_fuel(
-            db=db,
-            shift_id=shift_id,
-            new_opening_fuel=payload.opening_fuel,
-            corrected_by_user_id=current_user.id,
-            reason=payload.reason,
-        )
+    shift = FuelService.correct_opening_fuel(
+        db=db,
+        shift_id=shift_id,
+        new_opening_fuel=payload.opening_fuel,
+        corrected_by_user_id=current_user.id,
+        reason=payload.reason,
+    )
 
-        db.commit()
-        db.refresh(shift)
+    db.commit()
+    db.refresh(shift)
 
-        return shift
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return shift
 
 @router.post(
     "/admin/adjustments/{transaction_id}/correct",
@@ -521,51 +435,57 @@ def correct_opening(
 def admin_correct_adjustment(
     transaction_id: int,
     payload: AdminAdjustmentCorrection,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
+    def action():
         transaction = db.get(FuelTransaction, transaction_id)
         if transaction is None:
             raise ValueError("Adjustment transaction not found.")
         shift = db.get(Shift, transaction.shift_id)
         if shift is None:
             raise ValueError("Shift associated with adjustment was not found.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Adjustments can only be corrected on an OPEN shift.")
 
-        corrected = FuelService.correct_adjustment(
+        return FuelService.correct_adjustment(
             db=db,
             adjustment_id=transaction_id,
             new_quantity=payload.quantity,
             new_direction=AdjustmentDirection(payload.direction),
             corrected_by_user_id=current_user.id,
             correction_remarks=payload.reason,
-            reconcile_downstream=payload.reconcile_downstream,
-        )
-        db.commit()
-        db.refresh(corrected)
-        return corrected
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            reconcile_downstream=payload.reconcile_downstream or dry_run,
         )
 
+    if dry_run:
+        return preview_response(db, action)
+    corrected = action()
+    db.commit()
+    db.refresh(corrected)
+    return corrected
 
-@router.post(
-    "/admin/receipts/{transaction_id}/correct",
-    response_model=FuelTransactionResponse,
-)
+
+@router.post("/admin/receipts/{transaction_id}/correct", response_model=FuelTransactionResponse)
+@router.post("/receipts/{transaction_id}/correct", response_model=FuelTransactionResponse)
 def admin_correct_receipt(
     transaction_id: int,
     payload: AdminReceiptCorrection,
+    dry_run: bool = False,
     db: Session = Depends(db_session),
-    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(get_current_user),
 ):
-    try:
-        transaction = FuelService.correct_admin_receipt(
+    """Correct a receipt: any receipt for admins, own receipts otherwise."""
+    def action():
+        transaction = db.get(FuelTransaction, transaction_id)
+        if transaction is None:
+            raise ValueError("Fuel receipt not found.")
+        ensure_can_correct(
+            db, current_user, created_by_user_id=transaction.created_by_user_id,
+            shift=db.get(Shift, transaction.shift_id), what="receipts",
+        )
+        return FuelService.correct_admin_receipt(
             db=db,
             transaction_id=transaction_id,
             quantity=payload.quantity,
@@ -574,17 +494,15 @@ def admin_correct_receipt(
             remarks=payload.remarks,
             corrected_by_user_id=current_user.id,
             reason=payload.reason,
-            reconcile_downstream=payload.reconcile_downstream,
+            reconcile_downstream=is_admin(current_user) and (payload.reconcile_downstream or dry_run),
         )
-        db.commit()
-        db.refresh(transaction)
-        return transaction
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+
+    if dry_run:
+        return preview_response(db, action)
+    transaction = action()
+    db.commit()
+    db.refresh(transaction)
+    return transaction
 
 
 @router.post(
@@ -596,46 +514,41 @@ def open_shift(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        shift = FuelService.get_or_create_shift(
-            db=db,
-            vessel_id=payload.vessel_id,
-            shift_date=payload.shift_date,
-            shift_name=payload.shift_name,
-        )
+    shift = FuelService.get_or_create_shift(
+        db=db,
+        vessel_id=payload.vessel_id,
+        shift_date=payload.shift_date,
+        shift_name=payload.shift_name,
+        created_by_user_id=current_user.id,
+        single_shift_day=payload.single_shift_day,
+    )
 
-        db.commit()
-        db.refresh(shift)
+    db.commit()
+    db.refresh(shift)
 
-        return shift
+    return FuelService.annotate_later_shift(db, shift)
 
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
 
-@router.get(
-    "/shift/{shift_id}/transactions",
-    response_model=list[FuelTransactionResponse],
+@router.patch(
+    "/shift/{shift_id}/single-shift-day",
+    response_model=ShiftResponse,
 )
-def get_shift_transactions(
+def set_single_shift_day(
     shift_id: int,
+    payload: SingleShiftDayUpdate,
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        return FuelService.get_shift_transactions(
-            db=db,
-            shift_id=shift_id,
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        )
+    """Mark an open MORNING as the day's only shift (or undo it)."""
+    shift = FuelService.set_single_shift_day(
+        db=db,
+        shift_id=shift_id,
+        single_shift_day=payload.single_shift_day,
+        updated_by_user_id=current_user.id,
+    )
+    db.commit()
+    db.refresh(shift)
+    return FuelService.annotate_later_shift(db, shift)
 
 @router.get(
     "/shift/{shift_id}/report",
@@ -655,6 +568,7 @@ def get_shift_report(
         balance = FuelService.calculate_shift_balance(
             db=db,
             shift_id=shift_id,
+            lock=False,
         )
 
         transactions = FuelService.get_shift_transactions(
@@ -691,7 +605,7 @@ def get_shift_report(
         ]
 
         return ShiftReportResponse(
-            shift=shift,
+            shift=FuelService.annotate_later_shift(db, shift),
             balance=ShiftBalanceResponse(
                 shift_id=shift.id,
                 vessel_id=shift.vessel_id,
@@ -700,6 +614,11 @@ def get_shift_report(
                 **balance,
             ),
             transactions=transaction_responses,
+            close_checks=(
+                FuelService.close_checks(db, shift, balance["closing_fuel"])
+                if shift.status == ShiftStatus.OPEN
+                else []
+            ),
         )
 
     except ValueError as exc:

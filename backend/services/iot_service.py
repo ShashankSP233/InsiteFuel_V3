@@ -29,14 +29,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import and_, case, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.models.equipment import Equipment
 from backend.models.fuel import AdjustmentDirection, FuelTransactionType
 from backend.models.iot import IotPayload, IotPayloadStatus
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftName, ShiftStatus
 from backend.models.user import User, UserRole
 from backend.models.vessel import Vessel
 from backend.services.audit_service import AuditService
@@ -404,7 +404,7 @@ class IotService:
                 row for row in processed_for_last_date
                 if naive_ist(row.window_start).date() == naive_ist(last.window_start).date()
             ]
-            expected_last_name = "MORNING" if same_day and same_day[0].id == last.id else "EVENING"
+            expected_last_name = ShiftName.MORNING if same_day and same_day[0].id == last.id else ShiftName.EVENING
             if (last.shift_date, last.shift_name) != (last.window_start.date(), expected_last_name):
                 raise IotRejection(
                     f"Previously processed payload #{last.id} was applied to "
@@ -441,7 +441,7 @@ class IotService:
                 f"Two reporting windows have already been applied for {shift_date}. "
                 "Only one MORNING and one EVENING window are supported per vessel per date."
             )
-        shift_name = "MORNING" if not same_day else "EVENING"
+        shift_name = ShiftName.MORNING if not same_day else ShiftName.EVENING
         IotService._close_superseded_iot_shifts(db, vessel, shift_date, shift_name, user)
 
         target_shift = db.scalar(
@@ -586,7 +586,6 @@ class IotService:
         )
 
     @staticmethod
-    @staticmethod
     def _close_superseded_iot_shifts(
         db: Session, vessel: Vessel, shift_date: date, shift_name: str, user: User
     ) -> None:
@@ -597,16 +596,16 @@ class IotService:
         them.
         """
         earlier = [Shift.shift_date < shift_date]
-        if shift_name == "EVENING":
+        if shift_name == ShiftName.EVENING:
             earlier.append(
-                and_(Shift.shift_date == shift_date, Shift.shift_name == "MORNING")
+                and_(Shift.shift_date == shift_date, Shift.shift_name == ShiftName.MORNING)
             )
         open_earlier = db.scalars(
             select(Shift)
-            .where(Shift.vessel_id == vessel.id, or_(*earlier), Shift.status == "OPEN")
+            .where(Shift.vessel_id == vessel.id, or_(*earlier), Shift.status == ShiftStatus.OPEN)
             .order_by(
                 Shift.shift_date,
-                case((Shift.shift_name == "EVENING", 1), else_=0),
+                FuelService.shift_rank_expression(),
                 Shift.id,
             )
         ).all()
@@ -640,7 +639,7 @@ class IotService:
                 select(Shift.id)
                 .where(
                     Shift.source == "IOT",
-                    Shift.status == "OPEN",
+                    Shift.status == ShiftStatus.OPEN,
                     Shift.auto_close_at.is_not(None),
                     Shift.auto_close_at <= now,
                 )

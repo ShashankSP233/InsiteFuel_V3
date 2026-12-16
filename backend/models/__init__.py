@@ -17,6 +17,7 @@ from backend.models.site import Site
 from backend.models.transfer_attachment import TransferAttachment
 from backend.models.iot import IotPayload
 from backend.models.issue import FuelIssue, IssueStatus
+from backend.models.lubricant import Lubricant, LubricantTransaction, VesselLubricant
 
 __all__ = [
     "User",
@@ -41,4 +42,7 @@ __all__ = [
     "IotPayload",
     "FuelIssue",
     "IssueStatus",
+    "Lubricant",
+    "LubricantTransaction",
+    "VesselLubricant",
 ]

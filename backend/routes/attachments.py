@@ -10,10 +10,9 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
-from backend.dependencies import get_current_user
-from backend.models.user import User
-from backend.services.attachment_service import AttachmentService
-from backend.models.sounding import Sounding
+from backend.dependencies import get_current_user, require_roles
+from backend.models.user import User, UserRole
+from backend.services.attachment_service import AttachmentService, attachment_file_path
 
 router = APIRouter(
     prefix="/api/attachments",
@@ -31,31 +30,23 @@ async def upload_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        attachment = AttachmentService.create_attachment(
-            db=db,
-            file=file,
-            uploaded_by_user_id=current_user.id,
-        )
+    attachment = AttachmentService.create_attachment(
+        db=db,
+        file=file,
+        uploaded_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(attachment)
+    db.commit()
+    db.refresh(attachment)
 
-        return {
-            "id": attachment.id,
-            "original_filename": attachment.original_filename,
-            "content_type": attachment.content_type,
-            "file_size": attachment.file_size,
-            "uploaded_by_user_id": attachment.uploaded_by_user_id,
-            "created_at": attachment.created_at,
-        }
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return {
+        "id": attachment.id,
+        "original_filename": attachment.original_filename,
+        "content_type": attachment.content_type,
+        "file_size": attachment.file_size,
+        "uploaded_by_user_id": attachment.uploaded_by_user_id,
+        "created_at": attachment.created_at,
+    }
 
 
 @router.get(
@@ -108,7 +99,7 @@ def download_attachment(
         )
 
     return FileResponse(
-        path=attachment.storage_path,
+        path=attachment_file_path(attachment),
         media_type=attachment.content_type,
         filename=attachment.original_filename,
     )
@@ -121,7 +112,7 @@ def download_attachment(
 def delete_attachment(
     attachment_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
     attachment = AttachmentService.get_attachment(
         db=db,
@@ -134,42 +125,17 @@ def delete_attachment(
             detail="Attachment not found.",
         )
 
-    # Prevent deleting attachments that are linked to a sounding.
-    sounding = (
-        db.query(Sounding)
-        .filter(
-            Sounding.attachment_id == attachment_id
-        )
-        .first()
+    storage_path = AttachmentService.delete_attachment(
+        db=db,
+        attachment=attachment,
+        deleted_by_user_id=current_user.id,
     )
 
-    if sounding is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Attachment is currently used by a sounding "
-                "and cannot be deleted."
-            ),
-        )
+    db.commit()
+    storage_path.unlink(missing_ok=True)
 
-    try:
-        AttachmentService.delete_attachment(
-            db=db,
-            attachment=attachment,
-            deleted_by_user_id=current_user.id,
-        )
-
-        db.commit()
-
-        return {
-            "message": "Attachment deleted successfully.",
-        }
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return {
+        "message": "Attachment deleted successfully.",
+    }
 
     

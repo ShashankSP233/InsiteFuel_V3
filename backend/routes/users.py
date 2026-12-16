@@ -39,29 +39,20 @@ def create_new_user(
         require_roles(UserRole.ADMIN)
     ),
 ):
-    try:
-        user = create_user(
-            db=db,
-            username=payload.username,
-            password=payload.password,
-            role=payload.role,
-            full_name=payload.full_name,
-            project_ids=payload.project_ids,
-            created_by_user_id=current_user.id,
-        )
+    user = create_user(
+        db=db,
+        username=payload.username,
+        password=payload.password,
+        role=payload.role,
+        full_name=payload.full_name,
+        project_ids=payload.project_ids,
+        created_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(user)
+    db.commit()
+    db.refresh(user)
 
-        return user
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return user
 
 
 @router.get(
@@ -131,30 +122,21 @@ def update_existing_user(
             detail="You cannot deactivate your own account.",
         )
 
-    try:
-        user = update_user(
-            db,
-            user,
-            username=payload.username,
-            role=payload.role,
-            full_name=payload.full_name,
-            is_active=payload.is_active,
-            project_ids=payload.project_ids,
-            updated_by_user_id=current_user.id,
-        )
+    user = update_user(
+        db,
+        user,
+        username=payload.username,
+        role=payload.role,
+        full_name=payload.full_name,
+        is_active=payload.is_active,
+        project_ids=payload.project_ids,
+        updated_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(user)
+    db.commit()
+    db.refresh(user)
 
-        return user
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return user
 
 
 @router.post(
@@ -177,22 +159,13 @@ def reset_user_password(
             detail="User not found.",
         )
 
-    try:
-        reset_password(
-            db,
-            user,
-            payload.new_password,
-            reset_by_user_id=current_user.id,
-        )
+    reset_password(
+        db,
+        user,
+        payload.new_password,
+        reset_by_user_id=current_user.id,
+    )
 
-        db.commit()
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    db.commit()
 
     return None

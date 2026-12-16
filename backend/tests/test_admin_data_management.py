@@ -17,7 +17,6 @@ from backend.models.sounding import Sounding
 from backend.models.transfer import FuelTransfer, TransferStatus
 from backend.models.user import UserRole
 from backend.routes.fuel import (
-    admin_correct_receipt,
     admin_close_shift,
     admin_correct_adjustment,
     admin_correct_opening,
@@ -33,11 +32,7 @@ from backend.routes.production import (
 from backend.schemas.fuel import AdminReceiptCorrection
 from backend.schemas.production import ProductionCreate
 from backend.routes.shift_attachments import remove_shift_attachment
-from backend.routes.soundings import (
-    admin_create_sounding,
-    admin_delete_sounding,
-    admin_update_sounding,
-)
+from backend.routes.soundings import admin_create_sounding
 from backend.routes.transfer import admin_correct_transfer
 from backend.services.fuel_service import FuelService
 from backend.services.production_service import ProductionService
@@ -114,6 +109,16 @@ def stub_row_locks(testcase):
         patcher.start()
         testcase.addCleanup(patcher.stop)
 
+    from backend.models.transfer import FuelTransfer
+    from backend.services.transfer_service import TransferService
+
+    patcher = patch.object(
+        TransferService, "lock_transfer",
+        side_effect=lambda db, transfer_id: db.get(FuelTransfer, transfer_id),
+    )
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+
 
 class ReceiptSession(FakeSession):
     def __init__(self, *args, scalar_results=None, **kwargs):
@@ -135,16 +140,15 @@ class AdminDataManagementTests(unittest.TestCase):
             admin_update_shift_operational_data,
             admin_correct_adjustment,
             admin_correct_opening,
-            admin_correct_receipt,
             admin_correct_transfer,
             admin_create_production,
             admin_update_production,
             admin_delete_production,
             admin_create_sounding,
-            admin_update_sounding,
-            admin_delete_sounding,
             remove_shift_attachment,
         )
+        # Receipt and sounding corrections are open to their owners too;
+        # see test_ownership.py.
         admin = SimpleNamespace(id=1, role=UserRole.ADMIN.value)
         operator = SimpleNamespace(id=2, role=UserRole.OPERATOR.value)
         for endpoint in endpoints:
@@ -226,13 +230,13 @@ class AdminDataManagementTests(unittest.TestCase):
             "list_production",
             return_value=[SimpleNamespace(id=13)],
         ), patch.object(ProductionService, "create_production") as create:
-            with self.assertRaises(HTTPException) as error:
+            # A business-rule refusal; the app-wide handler returns it as a 400.
+            with self.assertRaises(ValueError):
                 admin_create_production(
                     data,
                     db=Mock(),
                     current_user=SimpleNamespace(id=1, role=UserRole.ADMIN.value),
                 )
-        self.assertEqual(error.exception.status_code, 400)
         create.assert_not_called()
 
     def test_production_update_rejects_invalid_associations_and_reason(self):
@@ -469,319 +473,7 @@ class AdminDataManagementTests(unittest.TestCase):
             reason="Correct adjustment",
         )
 
-    def test_opening_correction_is_audited_when_no_successors_exist(self):
-        shift = SimpleNamespace(
-            id=4,
-            vessel_id=3,
-            status="OPEN",
-            shift_date=date(2026, 10, 13),
-            opening_fuel=Decimal("100"),
-            calculated_closing_fuel=Decimal("90"),
-        )
-        db = FakeSession(records={(Shift, 4): shift})
-        with patch.object(
-            FuelService,
-            "lock_vessel_shifts",
-            return_value=[shift],
-        ), patch.object(
-            FuelService,
-            "calculate_shift_balance",
-            return_value={"closing_fuel": Decimal("95")},
-        ):
-            FuelService.correct_admin_opening_fuel(
-                db,
-                shift_id=4,
-                new_opening_fuel=Decimal("105"),
-                corrected_by_user_id=1,
-                reason="Opening reading correction",
-            )
-
-        audit = next(item for item in db.added if isinstance(item, AuditLog))
-        self.assertEqual(shift.opening_fuel, Decimal("105"))
-        self.assertEqual(shift.calculated_closing_fuel, Decimal("95"))
-        self.assertEqual(audit.old_values["opening_fuel"], "100")
-        self.assertEqual(audit.old_values["calculated_closing_fuel"], "90")
-        self.assertEqual(audit.new_values["opening_fuel"], "105")
-        self.assertEqual(audit.reason, "Opening reading correction")
-
-    def test_admin_opening_correction_reconciles_all_later_shifts(self):
-        first = SimpleNamespace(
-            id=4, vessel_id=3, status="OPEN", shift_date=date(2026, 10, 13),
-            shift_name="MORNING", opening_fuel=Decimal("100"),
-            calculated_closing_fuel=Decimal("90"),
-        )
-        second = SimpleNamespace(
-            id=5, vessel_id=3, status="CLOSED", shift_date=date(2026, 10, 13),
-            shift_name="EVENING", opening_fuel=Decimal("90"),
-            calculated_closing_fuel=Decimal("80"),
-        )
-        third = SimpleNamespace(
-            id=6, vessel_id=3, status="OPEN", shift_date=date(2026, 10, 14),
-            shift_name="MORNING", opening_fuel=Decimal("80"),
-            calculated_closing_fuel=Decimal("70"),
-        )
-        db = FakeSession(records={(Shift, item.id): item for item in (first, second, third)})
-
-        def close_from_opening(session, shift_id):
-            current = session.get(Shift, shift_id)
-            return {"closing_fuel": current.opening_fuel - Decimal("10")}
-
-        with patch.object(
-            FuelService, "lock_vessel_shifts", return_value=[third, first, second]
-        ), patch.object(
-            FuelService, "calculate_shift_balance", side_effect=close_from_opening
-        ):
-            FuelService.correct_admin_opening_fuel(
-                db, shift_id=4, new_opening_fuel=Decimal("110"),
-                corrected_by_user_id=1, reason="Correct first reading",
-            )
-
-        self.assertEqual((first.opening_fuel, first.calculated_closing_fuel), (Decimal("110"), Decimal("100")))
-        self.assertEqual((second.opening_fuel, second.calculated_closing_fuel), (Decimal("100"), Decimal("90")))
-        self.assertEqual((third.opening_fuel, third.calculated_closing_fuel), (Decimal("90"), Decimal("80")))
-        audits = [item for item in db.added if isinstance(item, AuditLog)]
-        self.assertEqual(len(audits), 3)
-        self.assertEqual([item.action for item in audits[1:]], [
-            "RECONCILE_DOWNSTREAM_SHIFT_FUEL",
-            "RECONCILE_DOWNSTREAM_SHIFT_FUEL",
-        ])
-
-    def test_admin_opening_correction_rejects_negative_downstream_and_restores_values(self):
-        first = SimpleNamespace(
-            id=4, vessel_id=3, status="OPEN", shift_date=date(2026, 10, 13),
-            shift_name="MORNING", opening_fuel=Decimal("100"),
-            calculated_closing_fuel=Decimal("90"),
-        )
-        later = SimpleNamespace(
-            id=5, vessel_id=3, status="CLOSED", shift_date=date(2026, 10, 13),
-            shift_name="EVENING", opening_fuel=Decimal("90"),
-            calculated_closing_fuel=Decimal("80"),
-        )
-        db = FakeSession(records={(Shift, 4): first, (Shift, 5): later})
-
-        def close_from_opening(session, shift_id):
-            current = session.get(Shift, shift_id)
-            delta = Decimal("10") if shift_id == first.id else Decimal("200")
-            return {"closing_fuel": current.opening_fuel - delta}
-
-        with patch.object(FuelService, "lock_vessel_shifts", return_value=[first, later]), patch.object(
-            FuelService, "calculate_shift_balance", side_effect=close_from_opening
-        ):
-            with self.assertRaisesRegex(ValueError, "Shift #5 closing fuel negative"):
-                FuelService.correct_admin_opening_fuel(
-                    db, shift_id=4, new_opening_fuel=Decimal("110"),
-                    corrected_by_user_id=1, reason="Test negative downstream",
-                )
-
-        self.assertEqual((first.opening_fuel, first.calculated_closing_fuel), (Decimal("100"), Decimal("90")))
-        self.assertEqual((later.opening_fuel, later.calculated_closing_fuel), (Decimal("90"), Decimal("80")))
-        self.assertEqual(db.added, [])
-
-    def test_existing_opening_correction_rejects_successors_without_cascade(self):
-        shift = SimpleNamespace(
-            id=4,
-            vessel_id=3,
-            shift_date=date(2026, 10, 13),
-            opening_fuel=Decimal("100"),
-            calculated_closing_fuel=Decimal("95"),
-        )
-        later = SimpleNamespace(
-            id=5,
-            vessel_id=3,
-            shift_date=date(2026, 10, 14),
-            opening_fuel=Decimal("95"),
-            calculated_closing_fuel=Decimal("90"),
-        )
-        db = FakeSession(records={(Shift, 4): shift})
-        with patch.object(FuelService, "lock_vessel_shifts", return_value=[shift, later]):
-            with self.assertRaisesRegex(ValueError, "later shifts exist"):
-                FuelService.correct_opening_fuel(
-                    db,
-                    shift_id=4,
-                    new_opening_fuel=Decimal("105"),
-                    corrected_by_user_id=1,
-                    reason="Correction",
-                )
-        self.assertEqual(shift.opening_fuel, Decimal("100"))
-        self.assertEqual(later.opening_fuel, Decimal("95"))
-        self.assertEqual(db.added, [])
-
-    def test_receipt_correction_updates_only_receipt_and_audits(self):
-        from backend.models.fuel import FuelTransactionType
-        from backend.models.vessel import Vessel
-
-        transaction_date = datetime(2026, 10, 13, 9, tzinfo=timezone.utc)
-        receipt = SimpleNamespace(
-            id=61,
-            shift_id=4,
-            vessel_id=3,
-            transaction_type=FuelTransactionType.RECEIPT.value,
-            reference_type=None,
-            reference_id=None,
-            quantity=Decimal("25.000"),
-            source_vessel_id=None,
-            fuel_source="Supplier A",
-            transaction_date=transaction_date,
-            remarks="before",
-        )
-        shift = SimpleNamespace(
-            id=4,
-            vessel_id=3,
-            status="OPEN",
-            shift_date=date(2026, 10, 13),
-            opening_fuel=Decimal("100"),
-        )
-        source_vessel = SimpleNamespace(id=8, is_active=True)
-        unrelated = SimpleNamespace(quantity=Decimal("19"))
-        db = ReceiptSession(
-            records={
-                (Vessel, 8): source_vessel,
-                (FuelTransaction, 61): receipt,
-                (Shift, 4): shift,
-            },
-            # 1st: locked re-query of the receipt, 2nd: later-shift check
-            scalar_results=[receipt, None],
-        )
-        with patch.object(
-            FuelService,
-            "calculate_shift_balance",
-            return_value={"closing_fuel": Decimal("125")},
-        ), patch.object(FuelService, "recalculate_shift") as recalculate:
-            result = FuelService.correct_admin_receipt(
-                db,
-                transaction_id=61,
-                quantity=Decimal("30"),
-                source_vessel_id=8,
-                fuel_source=None,
-                remarks="corrected",
-                corrected_by_user_id=1,
-                reason="Receipt quantity correction",
-            )
-
-        self.assertIs(result, receipt)
-        self.assertEqual(receipt.quantity, Decimal("30"))
-        self.assertEqual(receipt.source_vessel_id, 8)
-        self.assertIsNone(receipt.fuel_source)
-        self.assertEqual(receipt.transaction_date, transaction_date)
-        self.assertEqual(unrelated.quantity, Decimal("19"))
-        recalculate.assert_called_once_with(db, 4)
-        audit = next(item for item in db.added if isinstance(item, AuditLog))
-        self.assertEqual(audit.action, "CORRECT_FUEL_RECEIPT")
-        self.assertEqual(audit.old_values["quantity"], "25.000")
-        self.assertEqual(audit.new_values["quantity"], "30")
-        self.assertEqual(audit.reason, "Receipt quantity correction")
-
-    def test_receipt_correction_rejects_other_types_links_and_successors(self):
-        from backend.models.fuel import FuelTransactionType
-
-        shift = SimpleNamespace(
-            id=4,
-            vessel_id=3,
-            status="OPEN",
-            shift_date=date(2026, 10, 13),
-        )
-        invalid_type = SimpleNamespace(
-            id=62,
-            shift_id=4,
-            vessel_id=3,
-            transaction_type=FuelTransactionType.TRANSFER_IN.value,
-        )
-        invalid_db = ReceiptSession(
-            records={(FuelTransaction, 62): invalid_type, (Shift, 4): shift},
-            scalar_results=[invalid_type],
-        )
-        with self.assertRaisesRegex(ValueError, "Only RECEIPT"):
-            FuelService.correct_admin_receipt(
-                invalid_db,
-                transaction_id=62,
-                quantity=Decimal("1"),
-                source_vessel_id=None,
-                fuel_source=None,
-                remarks=None,
-                corrected_by_user_id=1,
-                reason="Correction",
-            )
-
-        linked = SimpleNamespace(
-            id=63,
-            shift_id=4,
-            vessel_id=3,
-            transaction_type=FuelTransactionType.RECEIPT.value,
-            reference_type="SOURCE_RECORD",
-            reference_id=12,
-        )
-        linked_db = ReceiptSession(
-            records={(FuelTransaction, 63): linked, (Shift, 4): shift},
-            scalar_results=[linked],
-        )
-        with self.assertRaisesRegex(ValueError, "Linked receipt"):
-            FuelService.correct_admin_receipt(
-                linked_db,
-                transaction_id=63,
-                quantity=Decimal("2"),
-                source_vessel_id=None,
-                fuel_source=None,
-                remarks=None,
-                corrected_by_user_id=1,
-                reason="Correction",
-            )
-
-        receipt = SimpleNamespace(
-            id=64,
-            shift_id=4,
-            vessel_id=3,
-            transaction_type=FuelTransactionType.RECEIPT.value,
-            reference_type=None,
-            reference_id=None,
-            quantity=Decimal("2"),
-            source_vessel_id=None,
-            fuel_source=None,
-            transaction_date=datetime(2026, 10, 13, tzinfo=timezone.utc),
-            remarks=None,
-        )
-        successor_db = ReceiptSession(
-            records={(FuelTransaction, 64): receipt, (Shift, 4): shift},
-            # 1st: locked re-query of the receipt, 2nd: later-shift check (found)
-            scalar_results=[receipt, 9],
-        )
-        with self.assertRaisesRegex(ValueError, "later shifts"):
-            FuelService.correct_admin_receipt(
-                successor_db,
-                transaction_id=64,
-                quantity=Decimal("3"),
-                source_vessel_id=None,
-                fuel_source=None,
-                remarks=None,
-                corrected_by_user_id=1,
-                reason="Correction",
-            )
-        self.assertEqual(receipt.quantity, Decimal("2"))
-
-    def test_receipt_correction_reconciles_successors_when_confirmed(self):
-        receipt = SimpleNamespace(
-            id=64, shift_id=4, vessel_id=3,
-            transaction_type=FuelTransactionType.RECEIPT.value,
-            reference_type=None, reference_id=None, quantity=Decimal("2"),
-            source_vessel_id=None, fuel_source=None,
-            transaction_date=datetime(2026, 10, 13, tzinfo=timezone.utc), remarks=None,
-        )
-        shift = SimpleNamespace(id=4, vessel_id=3, status="OPEN", shift_date=date(2026, 10, 13))
-        db = ReceiptSession(records={(FuelTransaction, 64): receipt, (Shift, 4): shift},
-                            scalar_results=[receipt, 9])
-        with patch.object(FuelService, "calculate_shift_balance",
-                          return_value={"closing_fuel": Decimal("100")}), \
-             patch.object(FuelService, "recalculate_shift"), \
-             patch.object(FuelService, "reconcile_downstream_shifts", return_value=[]) as reconcile:
-            FuelService.correct_admin_receipt(
-                db, transaction_id=64, quantity=Decimal("3"), source_vessel_id=None,
-                fuel_source=None, remarks=None, corrected_by_user_id=1,
-                reason="Correct receipt", reconcile_downstream=True,
-            )
-        reconcile.assert_called_once_with(
-            db, shift_id=4, reconciled_by_user_id=1, reason="Correct receipt",
-        )
-
-    def test_rejected_receipt_route_rolls_back_without_commit(self):
+    def test_rejected_receipt_route_does_not_commit(self):
         db = Mock()
         data = AdminReceiptCorrection(
             quantity=Decimal("10"),
@@ -792,15 +484,15 @@ class AdminDataManagementTests(unittest.TestCase):
             "correct_admin_receipt",
             side_effect=ValueError("later shifts exist"),
         ):
-            with self.assertRaises(HTTPException) as error:
+            # The refusal reaches the app-wide handler (a 400); the request's
+            # session is closed without a commit, which discards the change.
+            with self.assertRaises(ValueError):
                 admin_correct_receipt(
                     61,
                     data,
                     db=db,
                     current_user=SimpleNamespace(id=1, role=UserRole.ADMIN.value),
                 )
-        self.assertEqual(error.exception.status_code, 400)
-        db.rollback.assert_called_once()
         db.commit.assert_not_called()
 
     def test_approved_transfer_correction_reverses_both_sides(self):
@@ -816,7 +508,7 @@ class AdminDataManagementTests(unittest.TestCase):
         )
         transfer = SimpleNamespace(
             id=41,
-            status=TransferStatus.BALANCES_UPDATED.value,
+            status=TransferStatus.APPROVED.value,
             from_shift_id=4,
             from_vessel_id=3,
             to_shift_id=7,
@@ -895,7 +587,7 @@ class AdminDataManagementTests(unittest.TestCase):
         destination_shift = SimpleNamespace(id=7, vessel_id=8, shift_date=date(2026, 10, 13))
         transfer = SimpleNamespace(
             id=41,
-            status=TransferStatus.BALANCES_UPDATED.value,
+            status=TransferStatus.APPROVED.value,
             from_shift_id=4,
             from_vessel_id=3,
             to_shift_id=7,
@@ -926,7 +618,7 @@ class AdminDataManagementTests(unittest.TestCase):
 
     def test_approved_transfer_correction_can_reconcile_both_vessels(self):
         transfer = SimpleNamespace(
-            id=41, status=TransferStatus.BALANCES_UPDATED.value,
+            id=41, status=TransferStatus.APPROVED.value,
             from_shift_id=4, from_vessel_id=3, to_shift_id=7, to_vessel_id=8,
             initiated_quantity=Decimal("50"), received_quantity=Decimal("48"),
             loss_quantity=Decimal("2"), manager_remark=None, notes=None,

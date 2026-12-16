@@ -4,11 +4,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.models.attachment import Attachment
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftStatus
 from backend.models.sounding import Sounding
-from backend.models.vessel import Vessel
 from backend.services.audit_service import AuditService
-from backend.utils.time import now_ist
+from backend.config import settings
+from backend.utils.time import IST, now_ist
 
 
 class SoundingService:
@@ -17,14 +17,15 @@ class SoundingService:
     @staticmethod
     def get_deadline(report_date: date) -> datetime:
         """
-        Soundings for a shift/date are due by 06:00 UTC on the
-        following calendar day.
+        Soundings for a shift date are due on the following calendar day at
+        the configured IST time (INSITEFUEL_SOUNDING_DEADLINE_HOUR / _MINUTE,
+        06:00 by default). Morning and Evening shifts share the deadline.
         """
         deadline_day = report_date + timedelta(days=1)
         return datetime.combine(
             deadline_day,
-            time(6, 0),
-            tzinfo=now_ist().tzinfo,
+            time(settings.sounding_deadline_hour, settings.sounding_deadline_minute),
+            tzinfo=IST,
         )
 
     @staticmethod
@@ -51,7 +52,7 @@ class SoundingService:
         if shift is None:
             raise ValueError("Shift not found.")
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Sounding can only be submitted for an open shift."
             )
@@ -134,7 +135,7 @@ class SoundingService:
         )
         if shift is None:
             raise ValueError("Shift not found.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Soundings can only be changed on an OPEN shift.")
         return shift
 
@@ -320,133 +321,3 @@ class SoundingService:
             "sounding_count": len(soundings),
         }
 
-    @staticmethod
-    def get_all_vessel_statuses(
-        db: Session,
-        report_date: date,
-    ) -> list[dict]:
-        """
-        Compatibility method for the existing dashboard.
-
-        The old implementation returned one sounding status per vessel.
-        Soundings are now shift-specific, so this returns one status
-        for every shift belonging to an active vessel on the date.
-        """
-
-        shifts = list(
-            db.scalars(
-                select(Shift)
-                .join(Vessel, Vessel.id == Shift.vessel_id)
-                .where(
-                    Shift.shift_date == report_date,
-                    Vessel.is_active.is_(True),
-                )
-                .order_by(
-                    Shift.vessel_id.asc(),
-                    Shift.shift_name.asc(),
-                    Shift.id.asc(),
-                )
-            ).all()
-        )
-
-        results = []
-
-        for shift in shifts:
-            soundings = SoundingService.list_soundings(
-                db=db,
-                shift_id=shift.id,
-            )
-
-            deadline = SoundingService.get_deadline(
-                shift.shift_date
-            )
-
-            status = SoundingService.get_status(
-                report_date=shift.shift_date,
-                soundings=soundings,
-            )
-
-            vessel = db.get(Vessel, shift.vessel_id)
-
-            results.append(
-                {
-                    "shift_id": shift.id,
-                    "vessel_id": shift.vessel_id,
-                    "vessel_name": (
-                        vessel.name
-                        if vessel is not None
-                        else f"Vessel {shift.vessel_id}"
-                    ),
-                    "report_date": shift.shift_date,
-                    "shift_name": shift.shift_name,
-                    "status": status,
-                    "deadline": deadline,
-                    "sounding_count": len(soundings),
-                }
-            )
-
-        return results
-
-    @staticmethod
-    def get_compliance(
-        db: Session,
-        report_date: date,
-    ) -> dict:
-        """
-        Calculate sounding compliance by shift.
-
-        Each shift is one expected sounding requirement.
-        """
-
-        shifts = list(
-            db.scalars(
-                select(Shift).where(
-                    Shift.shift_date == report_date
-                )
-            ).all()
-        )
-
-        expected = len(shifts)
-        submitted = 0
-        late = 0
-        missing = 0
-        due = 0
-
-        for shift in shifts:
-            soundings = SoundingService.list_soundings(
-                db=db,
-                shift_id=shift.id,
-            )
-
-            status = SoundingService.get_status(
-                report_date=shift.shift_date,
-                soundings=soundings,
-            )
-
-            if status == "SUBMITTED":
-                submitted += 1
-            elif status == "LATE":
-                late += 1
-            elif status == "MISSING":
-                missing += 1
-            elif status == "DUE":
-                due += 1
-
-        compliance_percentage = (
-            ((submitted + late) / expected) * 100
-            if expected
-            else 100.0
-        )
-
-        return {
-            "report_date": report_date,
-            "expected": expected,
-            "submitted": submitted,
-            "late": late,
-            "missing": missing,
-            "due": due,
-            "compliance_percentage": round(
-                compliance_percentage,
-                2,
-            ),
-        }

@@ -1,7 +1,6 @@
 import csv
 import io
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
@@ -9,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.dependencies import get_current_user, require_roles
+from backend.models.attachment import Attachment
 from backend.models.fuel import FuelTransaction
 from backend.models.shift import Shift
 from backend.models.transfer import FuelTransfer, TransferStatus
@@ -16,18 +16,18 @@ from backend.models.vessel import Vessel
 from backend.models.user import User, UserRole
 from backend.schemas.transfer import (
     AdminTransferCorrection,
+    AdminTransferVoid,
     TransferApprove,
-    TransferCorrection,
     TransferCreate,
     TransferReject,
     TransferResponse,
     TransferReceive,
-    TransferSubmitReview,
     BalanceNeutralTransferLedgerRequest,
 )
 
 from backend.schemas.transfer_attachment import (
     TransferAttachmentCreate,
+    TransferAttachmentDelete,
     TransferAttachmentResponse,
 )
 from backend.services.transfer_attachment_service import (
@@ -35,6 +35,8 @@ from backend.services.transfer_attachment_service import (
 )
 
 from backend.services.transfer_service import TransferService
+from backend.services.impact_service import preview_response
+from backend.services.number_format import two_dp
 
 
 router = APIRouter(
@@ -50,23 +52,19 @@ def record_balance_neutral_transfer_ledger(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        entries = TransferService.record_balance_neutral_ledger(
-            db,
-            transfer_id=transfer_id,
-            recorded_by_user_id=current_user.id,
-            reason=data.reason,
-        )
-        db.commit()
-        return {
-            "transfer_id": transfer_id,
-            "created": len(entries),
-            "transaction_ids": [entry.id for entry in entries],
-            "balances_changed": False,
-        }
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    entries = TransferService.record_balance_neutral_ledger(
+        db,
+        transfer_id=transfer_id,
+        recorded_by_user_id=current_user.id,
+        reason=data.reason,
+    )
+    db.commit()
+    return {
+        "transfer_id": transfer_id,
+        "created": len(entries),
+        "transaction_ids": [entry.id for entry in entries],
+        "balances_changed": False,
+    }
 
 
 @router.post(
@@ -79,29 +77,21 @@ def initiate_transfer(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        transfer = TransferService.initiate_transfer(
-            db=db,
-            from_vessel_id=data.from_vessel_id,
-            from_shift_id=data.from_shift_id,
-            to_vessel_id=data.to_vessel_id,
-            to_shift_id=data.to_shift_id,
-            initiated_quantity=data.initiated_quantity,
-            initiated_by_user_id=current_user.id,
-            notes=data.notes,
-        )
+    transfer = TransferService.initiate_transfer(
+        db=db,
+        from_vessel_id=data.from_vessel_id,
+        from_shift_id=data.from_shift_id,
+        to_vessel_id=data.to_vessel_id,
+        to_shift_id=data.to_shift_id,
+        initiated_quantity=data.initiated_quantity,
+        initiated_by_user_id=current_user.id,
+        notes=data.notes,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.post(
@@ -114,56 +104,18 @@ def confirm_receiving(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        transfer = TransferService.confirm_receiving(
-            db=db,
-            transfer_id=transfer_id,
-            received_quantity=data.received_quantity,
-            received_by_user_id=current_user.id,
-            notes=data.notes,
-        )
+    transfer = TransferService.confirm_receiving(
+        db=db,
+        transfer_id=transfer_id,
+        received_quantity=data.received_quantity,
+        received_by_user_id=current_user.id,
+        notes=data.notes,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
-
-@router.post(
-    "/{transfer_id}/submit-review",
-    response_model=TransferResponse,
-)
-def submit_for_manager_review(
-    transfer_id: int,
-    data: TransferSubmitReview,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        transfer = TransferService.submit_for_manager_review(
-            db=db,
-            transfer_id=transfer_id,
-            submitted_by_user_id=current_user.id,
-        )
-
-        db.commit()
-        db.refresh(transfer)
-
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.post(
@@ -178,25 +130,17 @@ def reject_transfer(
         require_roles(UserRole.MANAGER, UserRole.ADMIN)
     ),
 ):
-    try:
-        transfer = TransferService.reject_transfer(
-            db=db,
-            transfer_id=transfer_id,
-            reviewed_by_user_id=current_user.id,
-            manager_remark=data.manager_remark,
-        )
+    transfer = TransferService.reject_transfer(
+        db=db,
+        transfer_id=transfer_id,
+        reviewed_by_user_id=current_user.id,
+        manager_remark=data.manager_remark,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.post(
@@ -211,25 +155,17 @@ def approve_transfer(
         require_roles(UserRole.MANAGER, UserRole.ADMIN)
     ),
 ):
-    try:
-        transfer = TransferService.approve_transfer(
-            db=db,
-            transfer_id=transfer_id,
-            approved_by_user_id=current_user.id,
-            manager_remark=data.manager_remark,
-        )
+    transfer = TransferService.approve_transfer(
+        db=db,
+        transfer_id=transfer_id,
+        approved_by_user_id=current_user.id,
+        manager_remark=data.manager_remark,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.get(
@@ -250,7 +186,7 @@ def list_transfers(
 
     if transfer_status:
         statement = statement.where(
-            FuelTransfer.status == transfer_status
+            FuelTransfer.status.in_(TransferStatus.filter_values(transfer_status))
         )
 
     if from_vessel_id is not None:
@@ -295,7 +231,7 @@ def _admin_transfer_rows(
             Shift.shift_date <= to_date
         )
     if transfer_status:
-        statement = statement.where(FuelTransfer.status == transfer_status)
+        statement = statement.where(FuelTransfer.status.in_(TransferStatus.filter_values(transfer_status)))
     if vessel_id is not None:
         statement = statement.where(
             (FuelTransfer.from_vessel_id == vessel_id)
@@ -401,7 +337,7 @@ def export_admin_transfer_report(
         for key in fields:
             value = row[key]
             if value is not None and key in quantity_fields:
-                value = str(Decimal(value).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                value = two_dp(value)
             values.append(safe_cell(value))
         csv_rows.append(values)
     writer.writerows(csv_rows)
@@ -423,28 +359,19 @@ def add_transfer_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        transfer_attachment = (
-            TransferAttachmentService.add_attachment(
-                db=db,
-                transfer_id=transfer_id,
-                attachment_id=data.attachment_id,
-                created_by_user_id=current_user.id,
-            )
+    transfer_attachment = (
+        TransferAttachmentService.add_attachment(
+            db=db,
+            transfer_id=transfer_id,
+            attachment_id=data.attachment_id,
+            created_by_user_id=current_user.id,
         )
+    )
 
-        db.commit()
-        db.refresh(transfer_attachment)
+    db.commit()
+    db.refresh(transfer_attachment)
 
-        return transfer_attachment
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer_attachment
 
 
 @router.get(
@@ -457,7 +384,7 @@ def list_transfer_attachments(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        return TransferAttachmentService.list_attachments(
+        links = TransferAttachmentService.list_attachments(
             db=db,
             transfer_id=transfer_id,
         )
@@ -467,6 +394,50 @@ def list_transfer_attachments(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
+
+    # Name and uploader let the page show who may remove each note.
+    files = {
+        row.id: row
+        for row in db.scalars(
+            select(Attachment).where(
+                Attachment.id.in_([link.attachment_id for link in links])
+            )
+        )
+    } if links else {}
+    return [
+        TransferAttachmentResponse(
+            id=link.id,
+            transfer_id=link.transfer_id,
+            attachment_id=link.attachment_id,
+            created_at=link.created_at,
+            original_filename=getattr(files.get(link.attachment_id), "original_filename", None),
+            uploaded_by_user_id=getattr(files.get(link.attachment_id), "uploaded_by_user_id", None),
+        )
+        for link in links
+    ]
+
+
+@router.delete(
+    "/{transfer_id}/attachments/{link_id}",
+    response_model=dict,
+)
+def remove_transfer_attachment(
+    transfer_id: int,
+    link_id: int,
+    data: TransferAttachmentDelete,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Remove a wrongly attached transfer note (own notes on an open shift, any for admins)."""
+    TransferAttachmentService.remove_attachment(
+        db=db,
+        transfer_id=transfer_id,
+        link_id=link_id,
+        user=current_user,
+        reason=data.reason,
+    )
+    db.commit()
+    return {"removed": True, "link_id": link_id}
 
 @router.get(
     "/{transfer_id}",
@@ -488,88 +459,32 @@ def get_transfer(
     return transfer
 
 @router.post(
-    "/{transfer_id}/correct",
+    "/admin/{transfer_id}/void",
     response_model=TransferResponse,
 )
-def correct_transfer(
+def admin_void_transfer(
     transfer_id: int,
-    data: TransferCorrection,
+    data: AdminTransferVoid,
+    dry_run: bool = False,
     db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles(UserRole.MANAGER, UserRole.ADMIN)
-    ),
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    if not data.model_fields_set:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one correction field must be provided.",
-        )
+    """Void a transfer and rebalance both vessels (preview with ?dry_run=true)."""
 
-    try:
-        transfer = TransferService.correct_transfer_before_approval(
-            db=db,
+    def action():
+        return TransferService.void_transfer(
+            db,
             transfer_id=transfer_id,
-            corrected_by_user_id=current_user.id,
-            initiated_quantity=data.initiated_quantity,
-            received_quantity=data.received_quantity,
-            manager_remark=data.manager_remark,
-            notes=data.notes,
+            voided_by_user_id=current_user.id,
+            reason=data.reason,
         )
 
-        db.commit()
-        db.refresh(transfer)
-
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
-@router.post(
-    "/{transfer_id}/correct-approved",
-    response_model=TransferResponse,
-)
-def correct_approved_transfer(
-    transfer_id: int,
-    data: TransferCorrection,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles(UserRole.MANAGER, UserRole.ADMIN)
-    ),
-):
-    if not data.model_fields_set:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one correction field must be provided.",
-        )
-
-    try:
-        transfer = TransferService.correct_approved_transfer(
-            db=db,
-            transfer_id=transfer_id,
-            corrected_by_user_id=current_user.id,
-            initiated_quantity=data.initiated_quantity,
-            received_quantity=data.received_quantity,
-            manager_remark=data.manager_remark,
-            notes=data.notes,
-        )
-
-        db.commit()
-        db.refresh(transfer)
-
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    if dry_run:
+        return preview_response(db, action)
+    transfer = action()
+    db.commit()
+    db.refresh(transfer)
+    return transfer
 
 
 @router.post(
@@ -579,6 +494,7 @@ def correct_approved_transfer(
 def admin_correct_transfer(
     transfer_id: int,
     data: AdminTransferCorrection,
+    dry_run: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
@@ -593,8 +509,8 @@ def admin_correct_transfer(
             detail="At least one correction field must be provided.",
         )
 
-    try:
-        transfer = db.get(FuelTransfer, transfer_id)
+    def action():
+        transfer = TransferService.lock_transfer(db, transfer_id)
         if transfer is None:
             raise ValueError("Transfer not found.")
 
@@ -606,18 +522,12 @@ def admin_correct_transfer(
             raise ValueError("Source shift does not belong to source vessel.")
         if destination_shift.vessel_id != transfer.to_vessel_id:
             raise ValueError("Destination shift does not belong to destination vessel.")
-        if source_shift.status != "OPEN" or destination_shift.status != "OPEN":
-            raise ValueError(
-                "Transfer corrections require both shifts to be OPEN. "
-                "Reopen them explicitly before correcting the transfer."
-            )
-
         if transfer.status == TransferStatus.INITIATED.value:
             if data.received_quantity is not None:
                 raise ValueError(
                     "An INITIATED transfer cannot be corrected with a received quantity."
                 )
-            corrected = TransferService.correct_transfer_before_approval(
+            return TransferService.correct_transfer_before_approval(
                 db=db,
                 transfer_id=transfer_id,
                 corrected_by_user_id=current_user.id,
@@ -625,11 +535,8 @@ def admin_correct_transfer(
                 notes=data.notes,
                 correction_reason=data.reason.strip(),
             )
-        elif transfer.status in {
-            TransferStatus.RECEIVING_CONFIRMED.value,
-            TransferStatus.MANAGER_REVIEW.value,
-        }:
-            corrected = TransferService.correct_transfer_before_approval(
+        elif transfer.status in TransferStatus.awaiting_approval():
+            return TransferService.correct_transfer_before_approval(
                 db=db,
                 transfer_id=transfer_id,
                 corrected_by_user_id=current_user.id,
@@ -638,10 +545,7 @@ def admin_correct_transfer(
                 notes=data.notes,
                 correction_reason=data.reason.strip(),
             )
-        elif transfer.status in {
-            TransferStatus.APPROVED.value,
-            TransferStatus.BALANCES_UPDATED.value,
-        }:
+        elif transfer.status == TransferStatus.APPROVED.value:
             if (
                 data.initiated_quantity is None
                 and data.received_quantity is None
@@ -649,7 +553,7 @@ def admin_correct_transfer(
                 raise ValueError(
                     "Approved-transfer correction requires a quantity change."
                 )
-            corrected = TransferService.correct_approved_transfer(
+            return TransferService.correct_approved_transfer(
                 db=db,
                 transfer_id=transfer_id,
                 corrected_by_user_id=current_user.id,
@@ -657,20 +561,17 @@ def admin_correct_transfer(
                 received_quantity=data.received_quantity,
                 notes=data.notes,
                 correction_reason=data.reason.strip(),
-                reconcile_downstream=data.reconcile_downstream,
+                reconcile_downstream=data.reconcile_downstream or dry_run,
             )
         else:
             raise ValueError(
                 f"Transfer in status '{transfer.status}' cannot be corrected."
             )
 
-        db.commit()
-        db.refresh(corrected)
-        return corrected
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    if dry_run:
+        return preview_response(db, action)
+    corrected = action()
+    db.commit()
+    db.refresh(corrected)
+    return corrected
 

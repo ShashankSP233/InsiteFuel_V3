@@ -1,10 +1,10 @@
 from io import BytesIO, StringIO
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from datetime import date, datetime
 import csv
 
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, Alignment
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, A3
 from reportlab.lib.styles import getSampleStyleSheet
@@ -16,7 +16,9 @@ from reportlab.platypus import (
     Paragraph,
 )
 
+from backend.models.shift import ShiftName
 from backend.services.dashboard_service import DashboardService
+from backend.services.number_format import two_dp
 
 
 class ExportService:
@@ -98,7 +100,7 @@ class ExportService:
                 shift_name=shift_name,
             )
 
-        shift_order = {"MORNING": 0, "EVENING": 1}
+        shift_order = {ShiftName.MORNING: 0, ShiftName.EVENING: 1}
         rows.sort(
             key=lambda row: (
                 row["shift_date"],
@@ -117,13 +119,8 @@ class ExportService:
         if isinstance(value, list):
             return ", ".join(str(item) for item in value)
 
-        if isinstance(value, (Decimal, int, float)) and not isinstance(value, bool):
-            return str(
-                Decimal(str(value)).quantize(
-                    Decimal("1"),
-                    rounding=ROUND_HALF_UP,
-                )
-            )
+        if isinstance(value, (Decimal, float)):
+            return two_dp(value)
 
         return str(value)
 

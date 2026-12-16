@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import and_, case, func, or_, select
@@ -9,11 +9,13 @@ from backend.models.fuel import (
     FuelTransaction,
     FuelTransactionType,
 )
-from backend.models.shift import Shift
+from backend.models.shift import Shift, ShiftName, ShiftStatus
 from backend.models.vessel import Vessel
 from backend.models.transfer import FuelTransfer, TransferStatus
 from backend.models.transfer_attachment import TransferAttachment
+from backend.services import ledger
 from backend.services.audit_service import AuditService
+from backend.services.vessel_type_service import requires_dredging_data
 from backend.utils.time import now_ist
 from backend.models.sounding import Sounding
 
@@ -78,7 +80,7 @@ class FuelService:
     @staticmethod
     def _shift_rank(shift_name) -> int:
         """MORNING sorts before EVENING within the same date."""
-        return 1 if getattr(shift_name, "value", shift_name) == "EVENING" else 0
+        return 1 if getattr(shift_name, "value", shift_name) == ShiftName.EVENING else 0
 
     @staticmethod
     def shift_order_key(shift) -> tuple:
@@ -103,7 +105,7 @@ class FuelService:
             later.append(
                 and_(
                     Shift.shift_date == shift.shift_date,
-                    Shift.shift_name == "EVENING",
+                    Shift.shift_name == ShiftName.EVENING,
                 )
             )
         return (
@@ -116,15 +118,95 @@ class FuelService:
         )
 
     @staticmethod
+    def next_shift(db: Session, shift: Shift) -> Shift | None:
+        """The vessel's shift immediately after ``shift``, if any."""
+        later = [Shift.shift_date > shift.shift_date]
+        if FuelService._shift_rank(getattr(shift, "shift_name", None)) == 0:
+            later.append(
+                and_(
+                    Shift.shift_date == shift.shift_date,
+                    Shift.shift_name == ShiftName.EVENING,
+                )
+            )
+        return db.scalar(
+            select(Shift)
+            .where(Shift.vessel_id == shift.vessel_id, or_(*later))
+            .order_by(
+                Shift.shift_date.asc(),
+                FuelService.shift_rank_expression().asc(),
+                Shift.id.asc(),
+            )
+            .limit(1)
+        )
+
+    @staticmethod
+    def shift_label(db: Session, shift) -> str:
+        """Readable shift name, e.g. ``DV-12 · 16 Dec 2026 · Morning``."""
+        try:
+            vessel = db.get(Vessel, shift.vessel_id)
+            vessel_name = getattr(vessel, "name", None)
+            if not isinstance(vessel_name, str):
+                vessel_name = f"Vessel #{shift.vessel_id}"
+            shift_date = shift.shift_date.strftime("%d %b %Y")
+            shift_name = str(getattr(shift.shift_name, "value", shift.shift_name)).title()
+            return f"{vessel_name} · {shift_date} · {shift_name}"
+        except Exception:  # labels are cosmetic; never let them break a request
+            return f"Shift #{getattr(shift, 'id', '?')}"
+
+    @staticmethod
+    def annotate_later_shift(db: Session, shift: Shift) -> Shift:
+        """Attach ``has_later_shift`` / ``next_shift_label`` for API responses."""
+        following = FuelService.next_shift(db, shift)
+        shift.has_later_shift = following is not None
+        shift.next_shift_label = (
+            FuelService.shift_label(db, following) if following is not None else None
+        )
+        return shift
+
+    @staticmethod
+    def later_shift_error(db: Session, shift, change: str) -> str:
+        """Plain-language explanation for a change blocked by later shifts."""
+        try:
+            following = FuelService.next_shift(db, shift)
+            next_label = FuelService.shift_label(db, following) if isinstance(following, Shift) else None
+        except Exception:
+            next_label = None
+        detail = f" (next: {next_label})" if next_label else ""
+        return (
+            f"{change} would change the fuel balance of subsequent shifts{detail}. "
+            "Make this change from Shift management, which recalculates later shifts."
+        )
+
+    @staticmethod
+    def ensure_not_future(shift_date: date) -> None:
+        """Shifts cannot be created for a date after today (IST)."""
+        today = now_ist().date()
+        if shift_date > today:
+            raise ValueError(
+                f"Cannot create a shift for {shift_date.isoformat()}: "
+                f"that is after today ({today.isoformat()})."
+            )
+
+    @staticmethod
+    def shift_rank_expression():
+        """SQL ordering for shift names: MORNING (0) before EVENING (1)."""
+        return case((Shift.shift_name == ShiftName.EVENING, 1), else_=0)
+
+    @staticmethod
     def get_or_create_shift(
         db: Session,
         vessel_id: int,
         shift_date: date,
         shift_name: str,
         created_by_user_id: int | None = None,
+        single_shift_day: bool = False,
     ) -> Shift:
         """
         Get an existing shift or create it.
+
+        ``single_shift_day`` (MORNING only) marks a day on which no evening
+        shift is worked; see ``set_single_shift_day``. It only applies when
+        the shift is created here.
 
         Shift sequence:
             MORNING -> EVENING -> next day's MORNING
@@ -140,10 +222,12 @@ class FuelService:
         """
 
         shift_name = shift_name.upper()
-        if shift_name not in ("MORNING", "EVENING"):
+        if shift_name not in (ShiftName.MORNING, ShiftName.EVENING):
             raise ValueError(
                 "shift_name must be either MORNING or EVENING."
             )
+        if single_shift_day and shift_name != ShiftName.MORNING:
+            raise ValueError("Only a MORNING shift can be marked as the day's only shift.")
 
         # Serialise shift creation per vessel *before* looking anything up,
         # so two requests cannot both decide that the shift is missing.
@@ -164,20 +248,22 @@ class FuelService:
         if shift:
             return shift
 
+        FuelService.ensure_not_future(shift_date)
+
         # ---------------------------------------------------------
         # 2. Shifts that come before the new one in the chain
         # ---------------------------------------------------------
         earlier = [Shift.shift_date < shift_date]
-        if shift_name == "EVENING":
+        if shift_name == ShiftName.EVENING:
             earlier.append(
                 and_(
                     Shift.shift_date == shift_date,
-                    Shift.shift_name == "MORNING",
+                    Shift.shift_name == ShiftName.MORNING,
                 )
             )
         latest_first = (
             Shift.shift_date.desc(),
-            case((Shift.shift_name == "EVENING", 1), else_=0).desc(),
+            FuelService.shift_rank_expression().desc(),
             Shift.id.desc(),
         )
 
@@ -189,7 +275,7 @@ class FuelService:
             .where(
                 Shift.vessel_id == vessel_id,
                 or_(*earlier),
-                Shift.status == "OPEN",
+                Shift.status == ShiftStatus.OPEN,
             )
             .order_by(*latest_first)
             .limit(1)
@@ -234,7 +320,8 @@ class FuelService:
             shift_date=shift_date,
             shift_name=shift_name,
             opening_fuel=previous_shift.calculated_closing_fuel,
-            status="OPEN",
+            status=ShiftStatus.OPEN,
+            single_shift_day=True if single_shift_day else None,
         )
 
         db.add(shift)
@@ -253,11 +340,139 @@ class FuelService:
                 "shift_name": shift.shift_name,
                 "opening_fuel": str(shift.opening_fuel),
                 "status": shift.status,
+                **({"single_shift_day": True} if single_shift_day else {}),
             },
-            details="Shift created automatically as part of fuel ledger activity.",
+            details=(
+                "Shift opened; opening fuel carried forward from the previous shift."
+                + (" Marked as the day's only shift (no evening shift)." if single_shift_day else "")
+            ),
         )
 
         return shift
+
+    @staticmethod
+    def set_single_shift_day(
+        db: Session,
+        shift_id: int,
+        single_shift_day: bool,
+        updated_by_user_id: int | None = None,
+    ) -> Shift:
+        """
+        Mark (or unmark) an open MORNING shift as the day's only shift.
+
+        Nothing happens to the evening now: creating it would lock the
+        morning, whose fuel entries are only allowed while it is the
+        vessel's latest shift. When the marked morning closes, an empty
+        evening is recorded and closed (see ``_close_single_shift_evening``).
+        """
+        shift_hint = db.get(Shift, shift_id)
+        if shift_hint is None:
+            raise ValueError("Shift not found.")
+
+        FuelService.lock_vessels(db, [shift_hint.vessel_id])
+        shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
+
+        if shift.shift_name != ShiftName.MORNING:
+            raise ValueError("Only a MORNING shift can be marked as the day's only shift.")
+        if shift.status != ShiftStatus.OPEN:
+            raise ValueError("Only an OPEN shift can be changed.")
+
+        new_value = True if single_shift_day else None
+        if bool(shift.single_shift_day) == bool(new_value):
+            return shift
+
+        old_value = bool(shift.single_shift_day)
+        shift.single_shift_day = new_value
+        db.flush()
+
+        AuditService.log(
+            db=db,
+            user_id=updated_by_user_id,
+            action="SET_SINGLE_SHIFT_DAY",
+            entity="shifts",
+            entity_id=shift.id,
+            old_values={"single_shift_day": old_value},
+            new_values={"single_shift_day": bool(new_value)},
+            details=(
+                "Marked as the day's only shift: no evening shift will be worked."
+                if new_value
+                else "No longer the day's only shift: an evening shift may be worked."
+            ),
+        )
+        return shift
+
+    @staticmethod
+    def _close_single_shift_evening(
+        db: Session,
+        morning: Shift,
+        user_id: int | None,
+    ) -> Shift | None:
+        """
+        Record the evening of a single-shift day: created and closed at once,
+        with no fuel entries, so the chain MORNING -> EVENING -> next MORNING
+        stays continuous. Opening and closing are the morning's closing.
+        Does nothing if that evening already exists (e.g. the morning was
+        reopened and closed again).
+        """
+        existing = db.scalar(
+            select(Shift).where(
+                Shift.vessel_id == morning.vessel_id,
+                Shift.shift_date == morning.shift_date,
+                Shift.shift_name == ShiftName.EVENING,
+            )
+        )
+        if existing is not None:
+            return None
+
+        closing = morning.calculated_closing_fuel
+        evening = Shift(
+            vessel_id=morning.vessel_id,
+            shift_date=morning.shift_date,
+            shift_name=ShiftName.EVENING,
+            opening_fuel=closing,
+            calculated_closing_fuel=closing,
+            status=ShiftStatus.CLOSED,
+            closed_at=now_ist(),
+            source="SINGLE_SHIFT",
+            close_source="AUTO_SINGLE_SHIFT",
+        )
+        db.add(evening)
+        db.flush()
+
+        AuditService.log(
+            db=db,
+            user_id=user_id,
+            action="CREATE_SHIFT",
+            entity="shifts",
+            entity_id=evening.id,
+            new_values={
+                "vessel_id": evening.vessel_id,
+                "shift_date": evening.shift_date.isoformat(),
+                "shift_name": evening.shift_name,
+                "opening_fuel": str(evening.opening_fuel),
+                "status": ShiftStatus.OPEN,
+                "source": evening.source,
+            },
+            details=(
+                "Evening shift recorded automatically: the morning was the day's "
+                "only shift, so no evening shift was worked."
+            ),
+        )
+        AuditService.log(
+            db=db,
+            user_id=user_id,
+            action="CLOSE_SHIFT",
+            entity="shifts",
+            entity_id=evening.id,
+            old_values={"status": ShiftStatus.OPEN},
+            new_values={
+                "status": evening.status,
+                "close_source": evening.close_source,
+                "calculated_closing_fuel": str(closing),
+            },
+            details="Closed automatically with no entries: no evening shift was worked.",
+        )
+        return evening
 
     @staticmethod
     def establish_initial_opening_fuel(
@@ -278,6 +493,7 @@ class FuelService:
 
         if opening_fuel < 0:
             raise ValueError("Opening fuel cannot be negative.")
+        FuelService.ensure_not_future(shift_date)
 
         FuelService.lock_vessels(db, [vessel_id])
 
@@ -285,7 +501,7 @@ class FuelService:
             select(Shift).where(
                 Shift.vessel_id == vessel_id,
                 Shift.shift_date == shift_date,
-                Shift.shift_name == "MORNING",
+                Shift.shift_name == ShiftName.MORNING,
             )
         )
 
@@ -314,9 +530,9 @@ class FuelService:
         shift = Shift(
             vessel_id=vessel_id,
             shift_date=shift_date,
-            shift_name="MORNING",
+            shift_name=ShiftName.MORNING,
             opening_fuel=opening_fuel,
-            status="OPEN",
+            status=ShiftStatus.OPEN,
         )
 
         db.add(shift)
@@ -347,6 +563,15 @@ class FuelService:
 
     
     @staticmethod
+    def is_reversed(db: Session, transaction_id: int) -> bool:
+        """Whether a reversal row already cancels this ledger row."""
+        return db.scalar(
+            select(FuelTransaction.id).where(
+                FuelTransaction.reverses_transaction_id == transaction_id
+            )
+        ) is not None
+
+    @staticmethod
     def calculate_shift_balance(
         db: Session,
         shift_id: int,
@@ -364,87 +589,8 @@ class FuelService:
             # Read-only calculations must not acquire write locks.
             shift = shift_hint
 
-        transactions = db.scalars(
-            select(FuelTransaction).where(
-                FuelTransaction.shift_id == shift_id
-            )
-        ).all()
-
-
-        received_fuel = Decimal("0")
-        transfer_in = Decimal("0")
-        balance_transfer_in = Decimal("0")
-        engine_consumption = Decimal("0")
-        transfer_out = Decimal("0")
-        balance_transfer_out = Decimal("0")
-        issue_out = Decimal("0")
-        adjustment_in = Decimal("0")
-        adjustment_out = Decimal("0")
-
-        for transaction in transactions:
-            quantity = Decimal(str(transaction.quantity))
-
-            if transaction.transaction_type == FuelTransactionType.RECEIPT.value:
-                received_fuel += quantity
-
-            elif transaction.transaction_type == FuelTransactionType.TRANSFER_IN.value:
-                transfer_in += quantity
-                if transaction.affects_balance:
-                    balance_transfer_in += quantity
-
-            elif transaction.transaction_type == FuelTransactionType.ENGINE_CONSUMPTION.value:
-                engine_consumption += quantity
-
-            elif transaction.transaction_type == FuelTransactionType.TRANSFER_OUT.value:
-                transfer_out += quantity
-                if transaction.affects_balance:
-                    balance_transfer_out += quantity
-
-            elif transaction.transaction_type == FuelTransactionType.ISSUE_OUT.value:
-                issue_out += quantity
-
-            elif transaction.transaction_type == FuelTransactionType.ADJUSTMENT.value:
-                if transaction.adjustment_direction == AdjustmentDirection.IN.value:
-                    adjustment_in += quantity
-
-                elif transaction.adjustment_direction == AdjustmentDirection.OUT.value:
-                    adjustment_out += quantity
-
-                else:
-                    raise ValueError(
-                        "ADJUSTMENT transaction has no valid direction."
-                    )
-
-            else:
-                raise ValueError(
-                    f"Unknown fuel transaction type: "
-                    f"{transaction.transaction_type}"
-                )
-
-        opening_fuel = Decimal(str(shift.opening_fuel))
-
-        closing_fuel = (
-            opening_fuel
-            + received_fuel
-            + balance_transfer_in
-            - engine_consumption
-            - balance_transfer_out
-            - issue_out
-            + adjustment_in
-            - adjustment_out
-        )
-
-        return {
-            "opening_fuel": opening_fuel,
-            "received_fuel": received_fuel,
-            "transfer_in": transfer_in,
-            "engine_consumption": engine_consumption,
-            "transfer_out": transfer_out,
-            "issue_out": issue_out,
-            "adjustment_in": adjustment_in,
-            "adjustment_out": adjustment_out,
-            "closing_fuel": closing_fuel,
-        }
+        # Every balance in the app comes from services/ledger.py.
+        return ledger.shift_balances(db, [shift])[shift.id]
 
     @staticmethod
     def recalculate_shift(
@@ -474,8 +620,13 @@ class FuelService:
         shift_id: int,
         reconciled_by_user_id: int,
         reason: str,
+        details: str = "Opening and closing fuel recalculated after a shift fuel correction.",
     ) -> list[dict[str, str | int | None]]:
-        """Recalculate later shifts from the selected shift's current ledger balance."""
+        """Recalculate later shifts from the selected shift's current ledger balance.
+
+        Each later shift opens with the previous shift's closing fuel. Ledger
+        rows are read once for the whole chain; only openings change here.
+        """
         shift_hint = db.get(Shift, shift_id)
         if shift_hint is None:
             raise ValueError("Shift not found.")
@@ -484,14 +635,24 @@ class FuelService:
         if source is None:
             raise ValueError("Shift not found.")
 
-        source_balance = FuelService.calculate_shift_balance(db, source.id)
-        if source_balance["closing_fuel"] < 0:
-            raise ValueError("Correction would make the source shift closing balance negative.")
-        source.calculated_closing_fuel = source_balance["closing_fuel"]
+        # In a dry run (impact preview) negative balances are reported rather
+        # than raised, so the preview can list every affected shift.
+        dry_run = bool(db.info.get("dry_run"))
         later_shifts = sorted(
             (item for item in shifts if FuelService.is_later_shift(item, source)),
             key=FuelService.shift_order_key,
         )
+        totals = ledger.summarize(
+            db, ledger.load_transactions(db, [source.id, *(item.id for item in later_shifts)])
+        )
+        empty = ledger.ShiftTotals()
+        source_balance = totals.get(source.id, empty).as_balance(source.opening_fuel)
+        if source_balance["closing_fuel"] < 0 and not dry_run:
+            raise ValueError(
+                f"This change would leave {FuelService.shift_label(db, source)} "
+                f"with a closing balance of {source_balance['closing_fuel']:,.0f} L."
+            )
+        source.calculated_closing_fuel = source_balance["closing_fuel"]
         changes: list[dict[str, str | int | None]] = []
         previous = source
         for later in later_shifts:
@@ -501,10 +662,13 @@ class FuelService:
                 if later.calculated_closing_fuel is not None else None
             )
             later.opening_fuel = Decimal(str(previous.calculated_closing_fuel))
-            balance = FuelService.calculate_shift_balance(db, later.id)
-            if balance["closing_fuel"] < 0:
+            balance = totals.get(later.id, empty).as_balance(later.opening_fuel)
+            if balance["closing_fuel"] < 0 and not dry_run:
                 raise ValueError(
-                    f"Downstream Shift #{later.id} would have negative closing fuel. Reconcile its transactions first."
+                    f"This change would leave {FuelService.shift_label(db, later)} "
+                    f"at {balance['closing_fuel']:,.0f} L (short by "
+                    f"{abs(balance['closing_fuel']):,.0f} L). Correct that shift first, "
+                    "for example its engine events or transfers, then try again."
                 )
             later.calculated_closing_fuel = balance["closing_fuel"]
             change = {
@@ -531,7 +695,7 @@ class FuelService:
                     "source_shift_id": source.id,
                 },
                 reason=reason.strip(),
-                details="Opening and closing fuel recalculated after a shift fuel correction.",
+                details=details,
             )
             previous = later
         db.flush()
@@ -554,6 +718,7 @@ class FuelService:
         fuel_source: str | None = None,
         allow_downstream_reconciliation: bool = False,
         allow_closed_shift: bool = False,
+        transfer_id: int | None = None,
     ) -> FuelTransaction:
         """
         Add a fuel ledger transaction to a vessel shift.
@@ -614,14 +779,13 @@ class FuelService:
             created_by_user_id=created_by_user_id,
         )
 
-        if shift.status != "OPEN" and not allow_closed_shift:
+        if shift.status != ShiftStatus.OPEN and not allow_closed_shift:
             raise ValueError(
                 "Fuel transactions cannot be added to a closed shift."
             )
         if FuelService.has_later_shift(db, shift) and not allow_downstream_reconciliation:
             raise ValueError(
-                "Fuel transactions cannot be added to a shift while later "
-                "shifts exist; downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "Recording fuel on this shift")
             )
 
         transaction = FuelTransaction(
@@ -636,6 +800,7 @@ class FuelService:
             ),
             reference_type=reference_type,
             reference_id=reference_id,
+            transfer_id=transfer_id,
             remarks=remarks,
             source_vessel_id=source_vessel_id,
             fuel_source=fuel_source,
@@ -665,6 +830,7 @@ class FuelService:
                 "adjustment_direction": transaction.adjustment_direction,
                 "reference_type": transaction.reference_type,
                 "reference_id": transaction.reference_id,
+                "transfer_id": transaction.transfer_id,
                 "source_vessel_id": transaction.source_vessel_id,
                 "fuel_source": transaction.fuel_source,
                 "transaction_date": transaction.transaction_date.isoformat(),
@@ -733,6 +899,10 @@ class FuelService:
             raise ValueError("Only RECEIPT transactions can use this correction.")
         if transaction.reference_type is not None or transaction.reference_id is not None:
             raise ValueError("Linked receipt transactions cannot be corrected directly.")
+        if ledger.is_reversal(transaction) or FuelService.is_reversed(db, transaction.id):
+            raise ValueError(
+                "This receipt entry has already been corrected. Correct its current entry instead."
+            )
         if quantity <= 0:
             raise ValueError("Receipt quantity must be greater than zero.")
 
@@ -742,7 +912,7 @@ class FuelService:
 
         if transaction.shift_id != shift.id or transaction.vessel_id != shift.vessel_id:
             raise ValueError("Receipt changed its shift or vessel while being corrected.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Receipts can only be corrected on an OPEN shift.")
         if shift.vessel_id != transaction.vessel_id:
             raise ValueError("Receipt vessel does not match its shift.")
@@ -786,8 +956,7 @@ class FuelService:
         changed_quantity = Decimal(str(transaction.quantity)) != new_quantity
         if has_later_shift and changed_quantity and not reconcile_downstream:
             raise ValueError(
-                "Receipt quantity cannot be changed while later shifts exist; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "Changing this receipt quantity")
             )
 
         current_balance = FuelService.calculate_shift_balance(db, shift.id)
@@ -799,10 +968,31 @@ class FuelService:
         if projected_closing < 0:
             raise ValueError("Correction would make the shift closing balance negative.")
 
-        transaction.quantity = new_quantity
-        transaction.source_vessel_id = source_vessel_id
-        transaction.fuel_source = normalized_fuel_source
-        transaction.remarks = normalized_remarks
+        # The ledger is append-only for fuel quantities: a new quantity cancels
+        # the entry with a reversal and records the corrected receipt. Source
+        # and remarks are descriptive and are edited in place.
+        reversal = None
+        current = transaction
+        if changed_quantity:
+            reversal = ledger.reversal_of(
+                transaction,
+                created_by_user_id=corrected_by_user_id,
+                remarks=f"Reversal of receipt #{transaction.id}: {reason}",
+            )
+            db.add(reversal)
+            current = FuelTransaction(
+                shift_id=transaction.shift_id,
+                vessel_id=transaction.vessel_id,
+                transaction_type=FuelTransactionType.RECEIPT.value,
+                quantity=new_quantity,
+                transaction_date=transaction.transaction_date,
+                created_by_user_id=corrected_by_user_id,
+            )
+            db.add(current)
+        current.source_vessel_id = source_vessel_id
+        current.fuel_source = normalized_fuel_source
+        current.remarks = normalized_remarks
+        db.flush()
         FuelService.recalculate_shift(db, shift.id)
         if has_later_shift and changed_quantity:
             FuelService.reconcile_downstream_shifts(
@@ -818,19 +1008,26 @@ class FuelService:
             entity_id=transaction.id,
             old_values=old_values,
             new_values={
-                "shift_id": transaction.shift_id,
-                "vessel_id": transaction.vessel_id,
-                "transaction_type": transaction.transaction_type,
-                "quantity": str(transaction.quantity),
-                "source_vessel_id": transaction.source_vessel_id,
-                "fuel_source": transaction.fuel_source,
-                "transaction_date": transaction.transaction_date.isoformat(),
-                "remarks": transaction.remarks,
+                "shift_id": current.shift_id,
+                "vessel_id": current.vessel_id,
+                "transaction_type": current.transaction_type,
+                "quantity": str(current.quantity),
+                "source_vessel_id": current.source_vessel_id,
+                "fuel_source": current.fuel_source,
+                "transaction_date": current.transaction_date.isoformat(),
+                "remarks": current.remarks,
+                "current_transaction_id": current.id,
+                "reversal_transaction_id": reversal.id if reversal is not None else None,
             },
             reason=reason,
-            details="Standalone fuel receipt corrected; transaction date and shift identity were preserved.",
+            details=(
+                f"Fuel receipt corrected: entry #{transaction.id} reversed and replaced by "
+                f"#{current.id}; transaction date and shift were preserved."
+                if reversal is not None
+                else "Fuel receipt source or remarks corrected; the quantity did not change."
+            ),
         )
-        return transaction
+        return current
 
     @staticmethod
     def record_transfer_in(
@@ -855,6 +1052,7 @@ class FuelService:
             created_by_user_id=created_by_user_id,
             reference_type="TRANSFER",
             reference_id=transfer_id,
+            transfer_id=transfer_id,
             remarks=remarks,
             allow_downstream_reconciliation=allow_downstream_reconciliation,
             allow_closed_shift=allow_closed_shift,
@@ -883,6 +1081,7 @@ class FuelService:
             created_by_user_id=created_by_user_id,
             reference_type="TRANSFER",
             reference_id=transfer_id,
+            transfer_id=transfer_id,
             remarks=remarks,
             allow_downstream_reconciliation=allow_downstream_reconciliation,
             allow_closed_shift=allow_closed_shift,
@@ -953,7 +1152,7 @@ class FuelService:
         FuelService.lock_vessels(db, [shift_hint.vessel_id])
         shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Production data can only be updated for an OPEN shift."
             )
@@ -1011,6 +1210,111 @@ class FuelService:
         return shift
 
     @staticmethod
+    def close_checks(db: Session, shift: Shift, closing_fuel) -> list[dict]:
+        """
+        What closing ``shift`` requires, in the order ``close_shift`` checks it.
+
+        Used both to enforce the rules and to show the shift screen's close
+        checklist, so the two cannot drift apart. Each item has ``key``,
+        ``label``, ``ok``, ``detail``, ``message`` (the error close_shift
+        raises when it is not met) and ``waivable`` (the IoT auto-close may
+        skip it, because a person has to supply the data).
+
+        - Vessels whose type needs dredging data: advancement and dredging
+          hours must be entered.
+        - Every shift needs at least one sounding.
+        - The closing balance cannot be negative.
+        - Approved transfers on the shift (either side) need a transfer note.
+          Pending transfers do not block closing; if one is approved later,
+          the closed shift is updated and later shifts are reconciled, with
+          an audit trail.
+        """
+        checks: list[dict] = []
+
+        def add(key, label, ok, message, detail=None, waivable=False):
+            checks.append({
+                "key": key,
+                "label": label,
+                "ok": bool(ok),
+                "detail": detail,
+                "message": None if ok else message,
+                "waivable": waivable,
+            })
+
+        vessel = db.get(Vessel, shift.vessel_id)
+        if vessel is not None and requires_dredging_data(db, vessel.vessel_type):
+            add(
+                "advancement",
+                "Advancement entered",
+                shift.advancement_m is not None,
+                f"Shift cannot be closed: advancement is required for {vessel.vessel_type} vessels.",
+                detail=f"Required for {vessel.vessel_type} vessels.",
+                waivable=True,
+            )
+            add(
+                "dredging_hours",
+                "Dredging hours entered",
+                shift.dredging_hours is not None,
+                f"Shift cannot be closed: dredging hours are required for {vessel.vessel_type} vessels.",
+                detail=f"Required for {vessel.vessel_type} vessels.",
+                waivable=True,
+            )
+
+        sounding_count = db.scalar(
+            select(func.count(Sounding.id))
+            .where(Sounding.shift_id == shift.id)
+        ) or 0
+        add(
+            "sounding",
+            "At least one sounding",
+            sounding_count >= 1,
+            "Shift cannot be closed without at least one sounding.",
+            detail=f"{sounding_count} recorded." if sounding_count else "None recorded yet.",
+            waivable=True,
+        )
+
+        add(
+            "closing_fuel",
+            "Closing fuel is not negative",
+            closing_fuel is not None and closing_fuel >= 0,
+            "Shift cannot be closed with negative closing fuel.",
+        )
+
+        approved_ids = db.scalars(
+            select(FuelTransfer.id)
+            .where(
+                FuelTransfer.status == TransferStatus.APPROVED.value,
+                or_(
+                    FuelTransfer.from_shift_id == shift.id,
+                    FuelTransfer.to_shift_id == shift.id,
+                ),
+            )
+            .order_by(FuelTransfer.id)
+        ).all()
+        if approved_ids:
+            with_notes = set(db.scalars(
+                select(TransferAttachment.transfer_id)
+                .where(TransferAttachment.transfer_id.in_(approved_ids))
+            ).all())
+            missing = [transfer_id for transfer_id in approved_ids if transfer_id not in with_notes]
+            add(
+                "transfer_notes",
+                "Transfer notes on approved transfers",
+                not missing,
+                (
+                    f"Shift cannot be closed because approved "
+                    f"Transfer #{missing[0]} has no transfer note."
+                ) if missing else None,
+                detail=(
+                    "Missing on " + ", ".join(f"#{transfer_id}" for transfer_id in missing) + "."
+                    if missing
+                    else f"{len(approved_ids)} approved transfer(s), all with notes."
+                ),
+            )
+
+        return checks
+
+    @staticmethod
     def close_shift(
         db: Session,
         shift_id: int,
@@ -1035,49 +1339,18 @@ class FuelService:
         FuelService.lock_vessels(db, [shift_hint.vessel_id])
         shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
 
-        if shift.status == "CLOSED":
+        if shift.status == ShiftStatus.CLOSED:
             return shift
 
         waived: list[str] = []
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 f"Shift cannot be closed from status '{shift.status}'."
             )
 
         if reason is not None and not reason.strip():
             raise ValueError("Close reason is required.")
-
-        vessel = db.get(Vessel, shift.vessel_id)
-        if vessel is not None and vessel.vessel_type == "Dredger":
-            if shift.advancement_m is None:
-                if not system_close:
-                    raise ValueError(
-                        "Shift cannot be closed: advancement is required for Dredgers."
-                    )
-                waived.append("advancement")
-            if shift.dredging_hours is None:
-                if not system_close:
-                    raise ValueError(
-                        "Shift cannot be closed: dredging hours are required for Dredgers."
-                    )
-                waived.append("dredging_hours")
-
-        # ---------------------------------------------------------
-        # Phase 4: every shift requires at least one sounding.
-        # ---------------------------------------------------------
-
-        sounding_count = db.scalar(
-            select(func.count(Sounding.id))
-            .where(Sounding.shift_id == shift.id)
-        ) or 0
-
-        if sounding_count < 1:
-            if not system_close:
-                raise ValueError(
-                    "Shift cannot be closed without at least one sounding."
-                )
-            waived.append("sounding")
 
         # Calculate the final balance from the ledger.
         FuelService.recalculate_shift(
@@ -1090,52 +1363,19 @@ class FuelService:
                 "Unable to calculate shift closing fuel."
             )
 
-        if shift.calculated_closing_fuel < 0:
-            raise ValueError(
-                "Shift cannot be closed with negative closing fuel."
-            )
-
-        # ---------------------------------------------------------
-        # Completed transfers require at least one transfer note.
-        #
-        # Transfer notes are NOT required for:
-        #   INITIATED
-        #   RECEIVING_CONFIRMED
-        #   MANAGER_REVIEW
-        #   APPROVED
-        #
-        # They are required only when a completed transfer
-        # (BALANCES_UPDATED) is associated with this shift.
-        # ---------------------------------------------------------
-
-        completed_transfers = db.scalars(
-            select(FuelTransfer).where(
-                FuelTransfer.status == TransferStatus.BALANCES_UPDATED,
-                or_(
-                    FuelTransfer.from_shift_id == shift_id,
-                    FuelTransfer.to_shift_id == shift_id,
-                ),
-            )
-        ).all()
-
-        for transfer in completed_transfers:
-            transfer_note_count = db.scalar(
-                select(func.count(TransferAttachment.id)).where(
-                    TransferAttachment.transfer_id == transfer.id
-                )
-            ) or 0
-
-            if transfer_note_count < 1:
-                raise ValueError(
-                    f"Shift cannot be closed because completed "
-                    f"Transfer #{transfer.id} has no transfer note."
-                )
+        for check in FuelService.close_checks(db, shift, shift.calculated_closing_fuel):
+            if check["ok"]:
+                continue
+            if system_close and check["waivable"]:
+                waived.append(check["key"])
+                continue
+            raise ValueError(check["message"])
 
         # ---------------------------------------------------------
         # Close the shift
         # ---------------------------------------------------------
 
-        shift.status = "CLOSED"
+        shift.status = ShiftStatus.CLOSED
         shift.closed_at = now_ist()
         shift.close_source = "AUTO_IOT" if system_close else "MANUAL"
 
@@ -1148,7 +1388,7 @@ class FuelService:
             entity="shifts",
             entity_id=shift.id,
             old_values={
-                "status": "OPEN",
+                "status": ShiftStatus.OPEN,
                 "calculated_closing_fuel": (
                     str(shift.calculated_closing_fuel)
                     if shift.calculated_closing_fuel is not None
@@ -1174,6 +1414,13 @@ class FuelService:
             ),
         )
 
+        if (
+            not system_close
+            and shift.shift_name == ShiftName.MORNING
+            and shift.single_shift_day
+        ):
+            FuelService._close_single_shift_evening(db, shift, closed_by_user_id)
+
         return shift
 
     @staticmethod
@@ -1190,7 +1437,7 @@ class FuelService:
         FuelService.lock_vessels(db, [shift_hint.vessel_id])
         shift = FuelService.lock_shifts(db, [shift_id])[shift_id]
 
-        if shift.status != "CLOSED":
+        if shift.status != ShiftStatus.CLOSED:
             raise ValueError(
                 f"Shift cannot be reopened from status '{shift.status}'."
             )
@@ -1208,7 +1455,7 @@ class FuelService:
             ),
         }
 
-        shift.status = "OPEN"
+        shift.status = ShiftStatus.OPEN
         shift.closed_at = None
         # Once a person has reopened the shift, the IoT auto-close must not
         # take it back; it is closed manually again.
@@ -1252,6 +1499,49 @@ class FuelService:
         )
 
     @staticmethod
+    def _apply_opening_fuel(
+        db: Session,
+        *,
+        vessel_shifts: list[Shift],
+        shift: Shift,
+        new_opening_fuel: Decimal,
+        corrected_by_user_id: int,
+        reason: str,
+    ) -> tuple[Decimal, Decimal | None, list[dict[str, str | int | None]]]:
+        """Set a shift's opening fuel and recalculate it and every later shift.
+
+        Shared by both opening-fuel corrections; each checks its own rules
+        first. Returns (old opening, old closing, downstream changes). If any
+        shift would end below zero nothing is changed.
+        """
+        saved = {
+            item.id: (item.opening_fuel, item.calculated_closing_fuel)
+            for item in vessel_shifts
+        }
+        old_opening = Decimal(str(shift.opening_fuel))
+        old_closing = (
+            Decimal(str(shift.calculated_closing_fuel))
+            if shift.calculated_closing_fuel is not None else None
+        )
+        try:
+            shift.opening_fuel = new_opening_fuel
+            changes = FuelService.reconcile_downstream_shifts(
+                db,
+                shift_id=shift.id,
+                reconciled_by_user_id=corrected_by_user_id,
+                reason=reason,
+                details=(
+                    "Opening fuel and calculated closing fuel recalculated after "
+                    "an upstream opening-fuel correction."
+                ),
+            )
+        except Exception:
+            for item in vessel_shifts:
+                item.opening_fuel, item.calculated_closing_fuel = saved[item.id]
+            raise
+        return old_opening, old_closing, changes
+
+    @staticmethod
     def correct_opening_fuel(
         db: Session,
         shift_id: int,
@@ -1259,6 +1549,7 @@ class FuelService:
         corrected_by_user_id: int,
         reason: str,
     ) -> Shift:
+        """Manager correction: only while no later shift exists."""
         shift_hint = db.get(Shift, shift_id)
         if shift_hint is None:
             raise ValueError("Shift not found.")
@@ -1273,33 +1564,37 @@ class FuelService:
 
         if new_opening_fuel < 0:
             raise ValueError("Opening fuel cannot be negative.")
-
-        old_opening_fuel = Decimal(str(shift.opening_fuel))
-        new_opening_fuel = Decimal(str(new_opening_fuel))
-
         if not reason or not reason.strip():
             raise ValueError("Correction reason is required.")
 
-        subsequent_shifts = [
-            candidate
-            for candidate in vessel_shifts
-            if FuelService.is_later_shift(candidate, shift)
-        ]
+        subsequent_shifts = sorted(
+            (
+                candidate
+                for candidate in vessel_shifts
+                if FuelService.is_later_shift(candidate, shift)
+            ),
+            key=FuelService.shift_order_key,
+        )
         if subsequent_shifts:
             raise ValueError(
-                "Opening fuel cannot be corrected while later shifts exist; "
-                "downstream reconciliation is required first."
+                "Opening fuel cannot be changed here because later shifts exist "
+                f"(next: {FuelService.shift_label(db, subsequent_shifts[0])}). "
+                "An administrator can correct it from Shift management, which "
+                "recalculates later shifts."
             )
 
-        if old_opening_fuel == new_opening_fuel:
+        new_opening_fuel = Decimal(str(new_opening_fuel))
+        if Decimal(str(shift.opening_fuel)) == new_opening_fuel:
             return shift
 
-        shift.opening_fuel = new_opening_fuel
-        balance = FuelService.calculate_shift_balance(db, shift_id)
-        if balance["closing_fuel"] < 0:
-            raise ValueError("Correction would make the shift closing balance negative.")
-        shift.calculated_closing_fuel = balance["closing_fuel"]
-        db.flush()
+        old_opening, _, _ = FuelService._apply_opening_fuel(
+            db,
+            vessel_shifts=vessel_shifts,
+            shift=shift,
+            new_opening_fuel=new_opening_fuel,
+            corrected_by_user_id=corrected_by_user_id,
+            reason=reason.strip(),
+        )
 
         AuditService.log(
             db=db,
@@ -1307,19 +1602,14 @@ class FuelService:
             action="CORRECT_OPENING_FUEL",
             entity="shifts",
             entity_id=shift.id,
-            old_values={
-                "opening_fuel": str(old_opening_fuel),
-            },
-            new_values={
-                "opening_fuel": str(new_opening_fuel),
-            },
+            old_values={"opening_fuel": str(old_opening)},
+            new_values={"opening_fuel": str(new_opening_fuel)},
             reason=reason.strip(),
             details=(
-                f"Opening fuel corrected from {old_opening_fuel} to "
+                f"Opening fuel corrected from {old_opening} to "
                 f"{new_opening_fuel}. No later shifts existed or were changed."
             ),
         )
-
         return shift
 
     @staticmethod
@@ -1331,6 +1621,8 @@ class FuelService:
         corrected_by_user_id: int,
         reason: str,
     ) -> Shift:
+        """Admin repair: realign an OPEN shift's opening with the previous
+        shift's closing, then recalculate every later shift."""
         shift_hint = db.get(Shift, shift_id)
         if shift_hint is None:
             raise ValueError("Shift not found.")
@@ -1341,22 +1633,13 @@ class FuelService:
         )
         if shift is None:
             raise ValueError("Shift not found.")
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError("Opening fuel can only be corrected on an OPEN shift.")
         if new_opening_fuel < 0:
             raise ValueError("Opening fuel cannot be negative.")
         reason = reason.strip() if reason else ""
         if not reason:
             raise ValueError("Correction reason is required.")
-
-        subsequent_shifts = sorted(
-            (
-                candidate
-                for candidate in vessel_shifts
-                if FuelService.is_later_shift(candidate, shift)
-            ),
-            key=FuelService.shift_order_key,
-        )
 
         previous_shift = max(
             (
@@ -1377,65 +1660,17 @@ class FuelService:
                 raise ValueError(
                     "Opening fuel must match the previous shift's calculated closing fuel."
                 )
-
-        old_value = Decimal(str(shift.opening_fuel))
-        old_closing_value = (
-            Decimal(str(shift.calculated_closing_fuel))
-            if shift.calculated_closing_fuel is not None
-            else None
-        )
-        if old_value == proposed:
+        if Decimal(str(shift.opening_fuel)) == proposed:
             raise ValueError("Corrected opening fuel is unchanged.")
 
-        affected_shifts = [shift, *subsequent_shifts]
-        old_balances = {
-            candidate.id: (
-                candidate.opening_fuel,
-                candidate.calculated_closing_fuel,
-            )
-            for candidate in affected_shifts
-        }
-        downstream_changes: list[dict[str, str | int | None]] = []
-        try:
-            shift.opening_fuel = proposed
-            balance = FuelService.calculate_shift_balance(db, shift.id)
-            if balance["closing_fuel"] < 0:
-                raise ValueError(
-                    "Correction would make the shift closing balance negative."
-                )
-            shift.calculated_closing_fuel = balance["closing_fuel"]
-
-            previous = shift
-            for later in subsequent_shifts:
-                old_opening, old_closing = old_balances[later.id]
-                later.opening_fuel = previous.calculated_closing_fuel
-                later_balance = FuelService.calculate_shift_balance(db, later.id)
-                if later_balance["closing_fuel"] < 0:
-                    raise ValueError(
-                        "Correction would make downstream Shift "
-                        f"#{later.id} closing fuel negative. No shifts were changed."
-                    )
-                later.calculated_closing_fuel = later_balance["closing_fuel"]
-                downstream_changes.append(
-                    {
-                        "shift_id": later.id,
-                        "old_opening_fuel": str(old_opening),
-                        "new_opening_fuel": str(later.opening_fuel),
-                        "old_closing_fuel": (
-                            str(old_closing) if old_closing is not None else None
-                        ),
-                        "new_closing_fuel": str(later.calculated_closing_fuel),
-                    }
-                )
-                previous = later
-        except Exception:
-            for candidate in affected_shifts:
-                old_opening, old_closing = old_balances[candidate.id]
-                candidate.opening_fuel = old_opening
-                candidate.calculated_closing_fuel = old_closing
-            raise
-
-        db.flush()
+        old_opening, old_closing, downstream_changes = FuelService._apply_opening_fuel(
+            db,
+            vessel_shifts=vessel_shifts,
+            shift=shift,
+            new_opening_fuel=proposed,
+            corrected_by_user_id=corrected_by_user_id,
+            reason=reason,
+        )
 
         AuditService.log(
             db=db,
@@ -1444,16 +1679,14 @@ class FuelService:
             entity="shifts",
             entity_id=shift.id,
             old_values={
-                "opening_fuel": str(old_value),
+                "opening_fuel": str(old_opening),
                 "calculated_closing_fuel": (
-                    str(old_closing_value)
-                    if old_closing_value is not None
-                    else None
+                    str(old_closing) if old_closing is not None else None
                 ),
             },
             new_values={
                 "opening_fuel": str(proposed),
-                "calculated_closing_fuel": str(balance["closing_fuel"]),
+                "calculated_closing_fuel": str(shift.calculated_closing_fuel),
                 "downstream_reconciled": downstream_changes,
             },
             reason=reason,
@@ -1462,28 +1695,6 @@ class FuelService:
                 "had opening and calculated closing fuel reconciled."
             ),
         )
-        for change in downstream_changes:
-            AuditService.log(
-                db=db,
-                user_id=corrected_by_user_id,
-                action="RECONCILE_DOWNSTREAM_SHIFT_FUEL",
-                entity="shifts",
-                entity_id=change["shift_id"],
-                old_values={
-                    "opening_fuel": change["old_opening_fuel"],
-                    "calculated_closing_fuel": change["old_closing_fuel"],
-                },
-                new_values={
-                    "opening_fuel": change["new_opening_fuel"],
-                    "calculated_closing_fuel": change["new_closing_fuel"],
-                    "source_shift_id": shift.id,
-                },
-                reason=reason,
-                details=(
-                    "Opening fuel and calculated closing fuel recalculated after "
-                    "an upstream opening-fuel correction."
-                ),
-            )
         return shift
 
     @staticmethod
@@ -1581,7 +1792,7 @@ class FuelService:
                 "Adjustment has an invalid direction."
             )
 
-        if shift.status != "OPEN":
+        if shift.status != ShiftStatus.OPEN:
             raise ValueError(
                 "Adjustments can only be corrected on an OPEN shift."
             )
@@ -1611,8 +1822,7 @@ class FuelService:
         has_later_shift = FuelService.has_later_shift(db, shift)
         if has_later_shift and not reconcile_downstream:
             raise ValueError(
-                "This correction would change fuel available to subsequent shifts; "
-                "downstream reconciliation is required first."
+                FuelService.later_shift_error(db, shift, "This adjustment correction")
             )
 
         # Reverse the currently effective adjustment.

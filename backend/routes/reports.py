@@ -13,6 +13,7 @@ from backend.database import get_db
 from backend.dependencies import require_roles
 from backend.models.user import User, UserRole
 from backend.services.shift_fuel_report_service import ShiftFuelReportService
+from backend.services.number_format import two_dp
 
 
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
@@ -69,7 +70,7 @@ def _safe_cell(value) -> str:
     if value is None:
         return ""
     if isinstance(value, Decimal):
-        return str(value)
+        return two_dp(value)
     if isinstance(value, date):
         value = str(value)
     else:

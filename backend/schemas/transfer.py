@@ -21,10 +21,6 @@ class TransferReceive(BaseModel):
     notes: str | None = Field(None, max_length=1000)
 
 
-class TransferSubmitReview(BaseModel):
-    pass
-
-
 class TransferReject(BaseModel):
     manager_remark: str = Field(min_length=1, max_length=1000)
 
@@ -68,27 +64,9 @@ class TransferResponse(BaseModel):
 
     created_at: datetime
 
-class TransferCorrection(BaseModel):
-    initiated_quantity: Decimal | None = Field(
-        default=None,
-        gt=0,
-    )
-
-    received_quantity: Decimal | None = Field(
-        default=None,
-        ge=0,
-    )
-
-    manager_remark: str | None = Field(
-        default=None,
-        max_length=1000,
-    )
-
-    notes: str | None = Field(
-        default=None,
-        max_length=1000,
-    )
-
+    voided_at: datetime | None = None
+    voided_by_user_id: int | None = None
+    void_reason: str | None = None
 
 class AdminTransferCorrection(BaseModel):
     initiated_quantity: Decimal | None = Field(default=None, gt=0)
@@ -99,4 +77,8 @@ class AdminTransferCorrection(BaseModel):
 
 
 class BalanceNeutralTransferLedgerRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class AdminTransferVoid(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)

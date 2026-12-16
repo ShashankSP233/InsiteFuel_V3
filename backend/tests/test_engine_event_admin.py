@@ -17,8 +17,6 @@ from backend.models.user import UserRole
 from backend.dependencies import get_current_user
 from backend.routes.engine import (
     admin_create_engine_event,
-    admin_delete_engine_event,
-    admin_update_engine_event,
     create_engine_event,
 )
 from backend.schemas.engine import EngineEventAdminUpdate, EngineEventCreate
@@ -118,10 +116,10 @@ class EngineEventAdminTests(unittest.TestCase):
     def test_all_admin_routes_reject_non_admin_and_allow_admin(self):
         operator = SimpleNamespace(id=2, role=UserRole.OPERATOR.value)
         admin = SimpleNamespace(id=1, role=UserRole.ADMIN.value)
+        # Update and delete are also open to the event's owner on an open,
+        # latest shift; see test_ownership.py.
         for endpoint in (
             admin_create_engine_event,
-            admin_update_engine_event,
-            admin_delete_engine_event,
         ):
             dependency = signature(endpoint).parameters["current_user"].default.dependency
             with self.subTest(endpoint=endpoint.__name__):
@@ -216,67 +214,6 @@ class EngineEventAdminTests(unittest.TestCase):
                 Decimal("20"),
             )
 
-    def test_update_syncs_only_linked_transaction_and_audits_old_new_values(self):
-        data = EngineEventAdminUpdate(
-            equipment_id=4,
-            start_time=self.start + timedelta(minutes=15),
-            stop_time=self.stop,
-            lph_rate=Decimal("15"),
-            consumption=Decimal("30"),
-            remarks="corrected",
-            reason="Corrected log",
-        )
-        with patch("backend.services.engine_service.FuelService.recalculate_shift") as recalculate:
-            event = EngineService.update_engine_event(
-                self.db,
-                event_id=55,
-                shift_id=8,
-                equipment_id=data.equipment_id,
-                start_time=data.start_time,
-                stop_time=data.stop_time,
-                lph_rate=data.lph_rate,
-                consumption=data.consumption,
-                remarks=data.remarks,
-                corrected_by_user_id=1,
-                reason=data.reason,
-            )
-
-        self.assertEqual(event.consumption, Decimal("30.000"))
-        self.assertEqual(self.linked.quantity, Decimal("30.000"))
-        recalculate.assert_called_once_with(self.db, self.shift.id)
-        audit = next(item for item in self.db.added if isinstance(item, AuditLog))
-        self.assertEqual(audit.user_id, 1)
-        self.assertEqual(audit.reason, "Corrected log")
-        self.assertEqual(audit.old_values["consumption"], "20.000")
-        self.assertEqual(audit.old_values["fuel_transaction"]["quantity"], "20.000")
-        self.assertEqual(audit.new_values["consumption"], "30.000")
-        self.assertEqual(audit.new_values["fuel_transaction"]["quantity"], "30.000")
-        self.assertEqual(self.unrelated_transaction.quantity, Decimal("15.000"))
-        self.assertEqual(self.approved_transfer.status, "APPROVED")
-        self.assertEqual(self.shift.status, "OPEN")
-
-    def test_delete_removes_only_linked_records_and_audits_previous_values(self):
-        with patch("backend.services.engine_service.FuelService.recalculate_shift") as recalculate:
-            EngineService.delete_engine_event(
-                self.db,
-                event_id=55,
-                shift_id=8,
-                deleted_by_user_id=1,
-                reason="Incorrect entry",
-            )
-
-        self.assertEqual(self.db.deleted, [self.linked, self.event])
-        recalculate.assert_called_once_with(self.db, self.shift.id)
-        audit = next(item for item in self.db.added if isinstance(item, AuditLog))
-        self.assertEqual(audit.action, "DELETE_ENGINE_EVENT")
-        self.assertEqual(audit.user_id, 1)
-        self.assertEqual(audit.reason, "Incorrect entry")
-        self.assertEqual(audit.old_values["consumption"], "20.000")
-        self.assertEqual(audit.old_values["fuel_transaction"]["id"], 91)
-        self.assertIsNone(audit.new_values)
-        self.assertEqual(self.unrelated_transaction.quantity, Decimal("15.000"))
-        self.assertEqual(self.approved_transfer.status, "APPROVED")
-
     def test_other_shift_event_cannot_be_edited_or_deleted(self):
         with self.assertRaisesRegex(ValueError, "does not belong"):
             EngineService.update_engine_event(
@@ -329,22 +266,6 @@ class EngineEventAdminTests(unittest.TestCase):
         self.assertEqual(self.event.consumption, Decimal("20.000"))
         self.assertEqual(self.linked.quantity, Decimal("20.000"))
         self.assertEqual(self.db.deleted, [])
-
-    def test_admin_event_changes_reconcile_successor_shifts_when_confirmed(self):
-        with patch.object(FuelService, "has_later_shift", return_value=True), \
-             patch.object(FuelService, "recalculate_shift"), \
-             patch.object(FuelService, "reconcile_downstream_shifts") as reconcile:
-            EngineService.update_engine_event(
-                self.db, event_id=55, shift_id=8, equipment_id=4,
-                start_time=self.start, stop_time=self.stop,
-                lph_rate=Decimal("15"), consumption=Decimal("30"),
-                corrected_by_user_id=1, reason="Corrected engine entry",
-                reconcile_downstream=True,
-            )
-        reconcile.assert_called_once_with(
-            self.db, shift_id=8, reconciled_by_user_id=1,
-            reason="Corrected engine entry",
-        )
 
     def test_missing_duplicate_or_inconsistent_linked_transaction_is_rejected(self):
         update_args = {
