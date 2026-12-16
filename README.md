@@ -304,8 +304,9 @@ InsiteFuel/
 │
 ├── frontend/
 │   ├── index.html
-│   └── js/
-│       └── app.js
+│   ├── css/
+│   ├── js/          (one script per page; core.js first, main.js last)
+│   └── vendor/      (Chart.js and the IBM Plex fonts, served locally)
 │
 ├── storage/
 │
@@ -726,9 +727,20 @@ The frontend is a browser-based interface.
 The main frontend files include:
 
 ```text
-frontend/index.html
-frontend/js/app.js
+frontend/index.html      the page; every screen is a section in it
+frontend/css/style.css
+frontend/js/core.js      shared state, navigation, dialogs, the API client
+frontend/js/<page>.js    one file per screen (shift, transfers, charts, ...)
+frontend/js/main.js      sign-in, start-up and event wiring
+frontend/vendor/         Chart.js 4.6.3 and the IBM Plex fonts
 ```
+
+The scripts are plain (classic) scripts that share one global scope, because
+the page's buttons call functions through inline `onclick` handlers. They
+are listed in order at the end of `index.html`: `core.js` first and
+`main.js` last. Everything is served locally, so the UI works on a site
+without internet access. When a frontend file changes, bump the `?v=` value
+on the script and stylesheet tags so browsers fetch the new copy.
 
 The frontend communicates with FastAPI API endpoints.
 
