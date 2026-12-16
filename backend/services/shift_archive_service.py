@@ -19,6 +19,7 @@ from backend.models.transfer_attachment import TransferAttachment
 from backend.models.vessel import Vessel
 from backend.services.shift_fuel_report_service import ShiftFuelReportService
 from backend.services.attachment_service import attachment_file_path
+from backend.services.number_format import two_dp
 
 
 SHIFT_DETAIL_COLUMNS = [
@@ -81,7 +82,7 @@ class ShiftArchiveService:
         if isinstance(value, (date, datetime)):
             text = value.isoformat()
         elif isinstance(value, Decimal):
-            text = str(value)
+            text = two_dp(value)
         else:
             text = str(value)
         if text.startswith(("=", "+", "-", "@", "\t", "\r")):

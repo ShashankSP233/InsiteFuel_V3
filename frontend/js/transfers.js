@@ -186,7 +186,7 @@ async function transferAction(id, action) {
         title: "Confirm fuel received",
         message: `${label}.\nEnter the quantity the receiving vessel actually got. Any difference is recorded as transfer loss. A manager then approves the transfer.`,
         fields: [{
-          name: "qty", label: "Received quantity (L)", type: "number", min: 0, step: "0.001", required: true,
+          name: "qty", label: "Received quantity (L)", type: "number", min: 0, step: "0.01", required: true,
           value: transfer?.initiated_quantity ?? "",
           validate: (value) => (value < 0 ? "Quantity cannot be negative." : transfer && value > Number(transfer.initiated_quantity) ? "Received cannot be more than the quantity sent." : ""),
         }],

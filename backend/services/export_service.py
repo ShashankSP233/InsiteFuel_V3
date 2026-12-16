@@ -1,5 +1,5 @@
 from io import BytesIO, StringIO
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from datetime import date, datetime
 import csv
 
@@ -18,6 +18,7 @@ from reportlab.platypus import (
 
 from backend.models.shift import ShiftName
 from backend.services.dashboard_service import DashboardService
+from backend.services.number_format import two_dp
 
 
 class ExportService:
@@ -118,13 +119,8 @@ class ExportService:
         if isinstance(value, list):
             return ", ".join(str(item) for item in value)
 
-        if isinstance(value, (Decimal, int, float)) and not isinstance(value, bool):
-            return str(
-                Decimal(str(value)).quantize(
-                    Decimal("1"),
-                    rounding=ROUND_HALF_UP,
-                )
-            )
+        if isinstance(value, (Decimal, float)):
+            return two_dp(value)
 
         return str(value)
 

@@ -1,7 +1,6 @@
 import csv
 import io
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
@@ -16,6 +15,7 @@ from backend.models.user import User, UserRole
 from backend.schemas.issue import FuelIssueCreate, FuelIssueResponse, FuelIssueReview
 from backend.services.issue_service import IssueService
 from backend.services.impact_service import preview_response
+from backend.services.number_format import two_dp
 
 router = APIRouter(prefix="/api/issues", tags=["Fuel issues"])
 
@@ -86,7 +86,7 @@ def export_admin_issue_report(
         return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
     for row in rows:
         values = [row[key] for key in fields]
-        values[5] = str(Decimal(values[5]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        values[5] = two_dp(values[5])
         writer.writerow([safe_cell(value) for value in values])
     suffix = f"_{from_date}_{to_date}" if from_date and to_date else ""
     return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",

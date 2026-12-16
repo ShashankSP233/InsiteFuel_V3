@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fbf'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='700' font-size='14' fill='white' text-anchor='middle'%3EIF%3C/text%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-20" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-22" />
   </head>
 
   <body>
@@ -169,7 +169,7 @@
                   id="openingFuel"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                   readonly
                 >
               </div>
@@ -273,7 +273,7 @@
                   id="receiptQty"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 >
               </div>
 
@@ -507,7 +507,7 @@
                   id="transferQty"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -554,7 +554,7 @@
                 <div><label>Shift date</label><input id="issueDate" type="date" /></div>
                 <div><label>Shift</label><select id="issueShift"><option value="">Auto — Current Shift</option><option value="MORNING">Morning</option><option value="EVENING">Evening</option></select></div>
                 <div><label>Receiving vessel</label><input id="issueReceivingVessel" maxlength="200" /></div>
-                <div><label>Quantity (L)</label><input id="issueQuantity" type="number" min="0" step="0.001" /></div>
+                <div><label>Quantity (L)</label><input id="issueQuantity" type="number" min="0" step="0.01" /></div>
                 <div><label>Notes</label><input id="issueNotes" maxlength="1000" /></div>
               </div>
               <div id="issueShiftInfo" class="note">Select a source vessel to find its open shift.</div>
@@ -650,7 +650,7 @@
                   id="productionAs"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -660,7 +660,7 @@
                   id="productionTrue"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -670,7 +670,7 @@
                   id="productionRate"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -1302,7 +1302,7 @@
                   id="masterThresholdValue"
                   type="number"
                   min="0"
-                  step="0.001"
+                  step="0.01"
                 />
               </div>
 
@@ -1477,7 +1477,7 @@
                 </div>
                 <div>
                   <label for="adminOpeningFuelProposed">Proposed opening fuel (L)</label>
-                  <input id="adminOpeningFuelProposed" type="number" min="0" step="0.001">
+                  <input id="adminOpeningFuelProposed" type="number" min="0" step="0.01">
                 </div>
                 <div>
                   <label for="adminOpeningFuelReason">Correction reason</label>
@@ -1563,7 +1563,7 @@
                   </div>
                   <div>
                     <label for="adminEngineConsumption">Consumption (L)</label>
-                    <input id="adminEngineConsumption" type="number" min="0.001" step="0.001" oninput="calculateAdminEngineRate()">
+                    <input id="adminEngineConsumption" type="number" min="0.001" step="0.01" oninput="calculateAdminEngineRate()">
                   </div>
                   <div>
                     <label for="adminEngineRate">Calculated L/hr</label>
@@ -1619,15 +1619,15 @@
                 <div class="grid">
                   <div>
                     <label for="adminProductionAs">As-per quantity</label>
-                    <input id="adminProductionAs" type="number" min="0" step="0.001">
+                    <input id="adminProductionAs" type="number" min="0" step="0.01">
                   </div>
                   <div>
                     <label for="adminProductionTrue">True quantity</label>
-                    <input id="adminProductionTrue" type="number" min="0" step="0.001">
+                    <input id="adminProductionTrue" type="number" min="0" step="0.01">
                   </div>
                   <div>
                     <label for="adminProductionFuelRate">Fuel rate</label>
-                    <input id="adminProductionFuelRate" type="number" min="0" step="0.001">
+                    <input id="adminProductionFuelRate" type="number" min="0" step="0.01">
                   </div>
                   <div>
                     <label for="adminProductionRemarks">Remarks</label>
@@ -1833,7 +1833,7 @@
                 <option value="ADJUSTMENT_IN">Adjustment + (stock found)</option>
                 <option value="ADJUSTMENT_OUT">Adjustment &minus; (stock missing)</option>
               </select></div>
-              <div><label for="lubEntryQuantity">Quantity</label><input id="lubEntryQuantity" type="number" min="0" step="0.001" placeholder="0" /></div>
+              <div><label for="lubEntryQuantity">Quantity</label><input id="lubEntryQuantity" type="number" min="0" step="0.01" placeholder="0" /></div>
               <div id="lubEntryToWrap" class="hidden"><label for="lubEntryTo">To vessel</label><select id="lubEntryTo" data-vessel-select></select></div>
               <div><label for="lubEntryRemarks">Remarks <span class="muted">(optional)</span></label><input id="lubEntryRemarks" maxlength="500" placeholder="e.g. Engine oil top-up" /></div>
             </div>
@@ -1891,23 +1891,23 @@
     <script src="/ui/vendor/chart-4.6.3.umd.min.js"></script>
     <!-- Classic scripts sharing one global scope (the page uses inline onclick
          handlers). Order matters: core.js first, main.js last. -->
-    <script src="/ui/js/core.js?v=ui-refine-20"></script>
-    <script src="/ui/js/vessel-picker.js?v=ui-refine-20"></script>
-    <script src="/ui/js/datetime24.js?v=ui-refine-20"></script>
-    <script src="/ui/js/shift.js?v=ui-refine-20"></script>
-    <script src="/ui/js/transfers.js?v=ui-refine-20"></script>
-    <script src="/ui/js/production.js?v=ui-refine-20"></script>
-    <script src="/ui/js/attachments.js?v=ui-refine-20"></script>
-    <script src="/ui/js/soundings.js?v=ui-refine-20"></script>
-    <script src="/ui/js/dashboard.js?v=ui-refine-20"></script>
-    <script src="/ui/js/reports.js?v=ui-refine-20"></script>
-    <script src="/ui/js/charts.js?v=ui-refine-20"></script>
-    <script src="/ui/js/masters.js?v=ui-refine-20"></script>
-    <script src="/ui/js/admin-shifts.js?v=ui-refine-20"></script>
-    <script src="/ui/js/audit.js?v=ui-refine-20"></script>
-    <script src="/ui/js/users.js?v=ui-refine-20"></script>
-    <script src="/ui/js/iot.js?v=ui-refine-20"></script>
-    <script src="/ui/js/lubricants.js?v=ui-refine-20"></script>
-    <script src="/ui/js/main.js?v=ui-refine-20"></script>
+    <script src="/ui/js/core.js?v=ui-refine-22"></script>
+    <script src="/ui/js/vessel-picker.js?v=ui-refine-22"></script>
+    <script src="/ui/js/datetime24.js?v=ui-refine-22"></script>
+    <script src="/ui/js/shift.js?v=ui-refine-22"></script>
+    <script src="/ui/js/transfers.js?v=ui-refine-22"></script>
+    <script src="/ui/js/production.js?v=ui-refine-22"></script>
+    <script src="/ui/js/attachments.js?v=ui-refine-22"></script>
+    <script src="/ui/js/soundings.js?v=ui-refine-22"></script>
+    <script src="/ui/js/dashboard.js?v=ui-refine-22"></script>
+    <script src="/ui/js/reports.js?v=ui-refine-22"></script>
+    <script src="/ui/js/charts.js?v=ui-refine-22"></script>
+    <script src="/ui/js/masters.js?v=ui-refine-22"></script>
+    <script src="/ui/js/admin-shifts.js?v=ui-refine-22"></script>
+    <script src="/ui/js/audit.js?v=ui-refine-22"></script>
+    <script src="/ui/js/users.js?v=ui-refine-22"></script>
+    <script src="/ui/js/iot.js?v=ui-refine-22"></script>
+    <script src="/ui/js/lubricants.js?v=ui-refine-22"></script>
+    <script src="/ui/js/main.js?v=ui-refine-22"></script>
   </body>
 </html>

@@ -131,7 +131,7 @@ async function showLoadedShift(s) {
   $("shiftDate").value = String(s.shift_date).slice(0, 10);
   $("shiftName").value = s.shift_name;
   setEngineRowsShiftDate(s.shift_date);
-  $("openingFuel").value = s.opening_fuel;
+  $("openingFuel").value = inputNumber(s.opening_fuel);
   populateShiftProductionFields();
   updateOpeningFuelPermission();
   updateShiftFormForVessel();
@@ -318,7 +318,7 @@ async function establishInitialOpening() {
     });
     activeShift = s;
     setEngineRowsShiftDate(s.shift_date);
-    $("openingFuel").value = s.opening_fuel;
+    $("openingFuel").value = inputNumber(s.opening_fuel);
     updateOpeningFuelPermission();
     message(`Initial opening created for shift #${s.id}.`, "success");
 
@@ -671,7 +671,7 @@ async function editOwnReceipt(transactionId) {
       title: "Correct fuel received",
       message: `Recorded ${formatDateTime(t.transaction_date)}: ${litres(t.quantity)} L.`,
       fields: [
-        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", value: t.quantity, required: true,
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.01", value: t.quantity, required: true,
           validate: (value) => (value > 0 ? "" : "Quantity must be greater than zero.") },
         { name: "fuel_source", label: "Source name", value: t.fuel_source || "" },
         { name: "remarks", label: "Remarks", type: "textarea", rows: 2, value: t.remarks || "" },
@@ -707,8 +707,8 @@ async function editOwnEngineEvent(eventId) {
         { name: "start", label: "Start", type: "datetime-local", value: adminDateTimeInput(event.start_time), required: true },
         { name: "stop", label: "Stop", type: "datetime-local", value: adminDateTimeInput(event.stop_time), required: true,
           validate: (value, values) => (new Date(value) > new Date(values.start) ? "" : "Stop must be after start.") },
-        { name: "lph", label: "Rate (L/hr)", type: "number", min: 0, step: "0.001", value: event.lph_rate, required: true },
-        { name: "consumption", label: "Consumption (L)", type: "number", min: 0, step: "0.001", value: "",
+        { name: "lph", label: "Rate (L/hr)", type: "number", min: 0, step: "0.01", value: event.lph_rate, required: true },
+        { name: "consumption", label: "Consumption (L)", type: "number", min: 0, step: "0.01", value: "",
           help: "Leave empty to calculate it from the running time and rate." },
         { name: "remarks", label: "Remarks", type: "textarea", rows: 2, value: event.remarks || "" },
         { name: "reason", label: "Reason for the correction", type: "textarea", rows: 2, required: true },
@@ -782,7 +782,7 @@ async function addAdjustment() {
       fields: [
         { name: "direction", label: "Direction", type: "select", required: true, value: "IN",
           options: [["IN", "Add fuel (IN)"], ["OUT", "Remove fuel (OUT)"]] },
-        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", required: true,
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.01", required: true,
           validate: (value) => (value > 0 ? "" : "Quantity must be greater than zero.") },
         { name: "remarks", label: "Reason", type: "textarea", rows: 2, required: true,
           help: "Recorded in the ledger and the audit log." },
@@ -855,7 +855,7 @@ async function changeOpeningFuel() {
     );
 
     activeShift = correctedShift;
-    $("openingFuel").value = correctedShift.opening_fuel;
+    $("openingFuel").value = inputNumber(correctedShift.opening_fuel);
     updateOpeningFuelPermission();
     message("Opening fuel saved.", "success");
     await loadShiftReport();
@@ -1083,7 +1083,7 @@ function addEngineRow() {
       </div>
       <div>
         <label for="engine-consumption-${rowId}">Consumption (L)</label>
-        <input id="engine-consumption-${rowId}" data-field="consumption" type="number" min="0" step="0.001" oninput="calculateEngineRate(${rowId})">
+        <input id="engine-consumption-${rowId}" data-field="consumption" type="number" min="0" step="0.01" oninput="calculateEngineRate(${rowId})">
       </div>
       <div>
         <label for="engine-rate-${rowId}">Calculated L/hr</label>
@@ -1159,9 +1159,9 @@ function calculateEngineRate(rowId) {
   const hours = (stop - start) / 3600000;
   const lph = consumption / hours;
 
-  lphField.value = String(Math.round(lph));
+  lphField.value = lph.toFixed(2);
 
-  display.textContent = `Calculated ${hours.toFixed(2)} hours × ${Math.round(lph).toLocaleString()} L/hr`;
+  display.textContent = `Calculated ${hours.toFixed(2)} hours × ${f(lph)} L/hr = ${litres(consumption)} L`;
 
   display.classList.remove("hidden");
 }

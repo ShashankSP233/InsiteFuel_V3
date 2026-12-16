@@ -150,7 +150,7 @@ function auditL(value) {
 function auditNumber(value) {
   const n = Number(value);
   if (value == null || value === "" || !Number.isFinite(n)) return value == null || value === "" ? "—" : String(value);
-  return n.toLocaleString(undefined, { maximumFractionDigits: 3 });
+  return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
 // Returns escaped HTML for one stored value.

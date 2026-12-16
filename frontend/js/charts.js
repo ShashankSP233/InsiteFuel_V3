@@ -299,9 +299,7 @@ function lineChartOptions(yTitle) {
 
             return `${context.dataset.label}: ${chartNumber(
               context.raw
-            ).toLocaleString(undefined, {
-              maximumFractionDigits: 0,
-            })} ${yTitle}`;
+            ).toLocaleString(undefined, TWO_DP)} ${yTitle}`;
           },
         },
       },
@@ -845,7 +843,7 @@ async function loadCharts() {
                     }
 
                     return `${
-                      Math.round(Number(context.raw)).toLocaleString()
+                      Number(context.raw).toLocaleString(undefined, TWO_DP)
                     } L/hr`;
                   },
                 },
@@ -1037,7 +1035,7 @@ async function loadCharts() {
                   label: (context) =>
                     `${chartNumber(
                       context.raw
-                    ).toLocaleString(undefined, { maximumFractionDigits: 0 })} L`,
+                    ).toLocaleString(undefined, TWO_DP)} L`,
                 },
               },
             },
@@ -1167,7 +1165,7 @@ async function loadCharts() {
                     return `${
                       context.label
                     }: ${
-                      value.toLocaleString(undefined, { maximumFractionDigits: 0 })
+                      value.toLocaleString(undefined, TWO_DP)
                     } L (${
                       percentage
                     }%)`;

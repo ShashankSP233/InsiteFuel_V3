@@ -8,10 +8,17 @@ const $ = (id) => document.getElementById(id),
   isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
   today = () => isoDate(new Date()),
   n = (v) => Number(v || 0),
-  f = (v) =>
-    v == null
-      ? "—"
-      : n(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
+  // Quantities are always shown with two decimals: 1,470.00
+  TWO_DP = { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+  f = (v) => (v == null ? "—" : n(v).toLocaleString(undefined, TWO_DP)),
+  // A stored number for an input box: two decimals ("1470.000" -> "1470.00"),
+  // or exact if it really has more ("12.345"), so editing never rounds a
+  // value by accident.
+  inputNumber = (v) => {
+    if (v == null || v === "" || !Number.isFinite(Number(v))) return "";
+    const exact = String(Number(v));
+    return (exact.split(".")[1] || "").length > 2 ? exact : Number(v).toFixed(2);
+  };
 let me,
   projects = [],
   sites = [],
@@ -311,7 +318,7 @@ function openDialog({
     const fieldHtml = fields
       .map((field, index) => {
         const id = `${titleId}-f${index}`;
-        const value = field.value ?? "";
+        const value = field.type === "number" ? inputNumber(field.value) : field.value ?? "";
         const required = field.required ? " required" : "";
         let control;
         if (field.type === "select") {
@@ -563,10 +570,10 @@ function fmt(value) {
   const n = Number(value ?? 0);
 
   if (!Number.isFinite(n)) {
-    return "0.000";
+    return "0.00";
   }
 
-  return n.toFixed(3);
+  return n.toLocaleString(undefined, TWO_DP);
 }
 
 function litres(value) {
@@ -574,7 +581,7 @@ function litres(value) {
     return "—";
   }
 
-  return Math.round(Number(value)).toLocaleString();
+  return Number(value).toLocaleString(undefined, TWO_DP);
 }
 
 function select(id, rows, label = "name", blank = false) {
@@ -634,6 +641,30 @@ function params(data) {
   });
   return q.toString();
 }
+// Quantities take at most two decimals: a third one can't be typed (or
+// pasted) into a number box. A stored value that already has more decimals
+// stays editable, so nothing is rounded without the user seeing it.
+const decimalsOf = (text) => (/[.,](\d*)$/.exec(String(text ?? "")) || [, ""])[1].length;
+
+document.addEventListener("focusin", (event) => {
+  const el = event.target;
+  if (el.matches?.('input[type="number"]')) el.dataset.lastValue = el.value;
+});
+
+document.addEventListener("input", (event) => {
+  const el = event.target;
+  if (!el.matches?.('input[type="number"]')) return;
+  const previous = el.dataset.lastValue ?? el.defaultValue ?? "";
+  const allowed = Math.max(2, decimalsOf(previous));
+  if (decimalsOf(el.value) > allowed) {
+    event.stopImmediatePropagation();
+    el.value = previous;
+    message("Quantities take at most two decimal places.", "warn");
+    return;
+  }
+  el.dataset.lastValue = el.value;
+}, true);
+
 // Master lists scroll inside their own box and have a filter box above them,
 // so a long list (hundreds of vessels, thousands of engines) stays usable.
 const MASTER_FILTER_HINTS = {

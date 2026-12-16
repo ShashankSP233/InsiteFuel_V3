@@ -771,4 +771,4 @@ def _write_register_sheet(ws, register: dict) -> None:
                 )
                 target.border = border
                 if offset < 5:
-                    target.number_format = "#,##0.###"
+                    target.number_format = "#,##0.00"

@@ -1008,7 +1008,7 @@ function addVessel() {
         type="number"
         id="newVesselThreshold"
         min="0"
-        step="0.001"
+        step="0.01"
         value="0"
       />
     </td>
@@ -1267,7 +1267,7 @@ async function editVessel(id) {
         class="master-inline-input"
         id="editVesselThreshold_${id}"
         min="0"
-        step="0.001"
+        step="0.01"
         value="${vessel.fuel_threshold_litres ?? 0}"
       />
     </td>

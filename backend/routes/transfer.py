@@ -1,7 +1,6 @@
 import csv
 import io
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
@@ -35,6 +34,7 @@ from backend.services.transfer_attachment_service import (
 
 from backend.services.transfer_service import TransferService
 from backend.services.impact_service import preview_response
+from backend.services.number_format import two_dp
 
 
 router = APIRouter(
@@ -335,7 +335,7 @@ def export_admin_transfer_report(
         for key in fields:
             value = row[key]
             if value is not None and key in quantity_fields:
-                value = str(Decimal(value).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                value = two_dp(value)
             values.append(safe_cell(value))
         csv_rows.append(values)
     writer.writerows(csv_rows)

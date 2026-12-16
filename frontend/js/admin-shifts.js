@@ -94,8 +94,8 @@ async function viewAdminShift(shiftId, skipUnsavedPrompt = false) {
     $("adminShiftOperationalCard").classList.toggle("hidden", shift.status !== "OPEN");
     $("adminShiftCloseCard").classList.toggle("hidden", shift.status !== "OPEN");
     $("adminOpeningFuelCard").classList.toggle("hidden", shift.status !== "OPEN");
-    $("adminOpeningFuelCurrent").value = shift.opening_fuel;
-    $("adminOpeningFuelProposed").value = shift.opening_fuel;
+    $("adminOpeningFuelCurrent").value = inputNumber(shift.opening_fuel);
+    $("adminOpeningFuelProposed").value = inputNumber(shift.opening_fuel);
     $("adminOpeningFuelReason").value = "";
     $("adminShiftAdvancement").value = shift.advancement_m ?? "";
     $("adminShiftDredgingHours").value = shift.dredging_hours ?? "";
@@ -435,7 +435,7 @@ function calculateAdminEngineRate() {
   const hours = (stop - start) / 3600000;
   $("adminEngineRate").value =
     Number.isFinite(hours) && hours > 0 && consumption > 0
-      ? (consumption / hours).toFixed(3)
+      ? (consumption / hours).toFixed(2)
       : "";
 }
 
@@ -541,7 +541,7 @@ async function confirmAdminEditorDiscard(preserve = null) {
     $("adminShiftDataReason").value = "";
   }
   if (preserve !== "opening-fuel") {
-    $("adminOpeningFuelProposed").value = shift?.opening_fuel ?? "";
+    $("adminOpeningFuelProposed").value = inputNumber(shift?.opening_fuel);
     $("adminOpeningFuelReason").value = "";
   }
   if (preserve !== "close-shift") $("adminShiftCloseReason").value = "";
@@ -576,7 +576,7 @@ async function beginAdminEngineEdit(eventId) {
   $("adminEngineEquipment").value = String(event.equipment_id);
   $("adminEngineStart").value = adminDateTimeInput(event.start_time);
   $("adminEngineStop").value = adminDateTimeInput(event.stop_time);
-  $("adminEngineConsumption").value = event.consumption;
+  $("adminEngineConsumption").value = inputNumber(event.consumption);
   $("adminEngineRemarks").value = event.remarks || "";
   $("adminEngineReason").value = "";
   $("adminEngineReasonWrap").classList.remove("hidden");
@@ -844,7 +844,7 @@ async function beginAdminProductionEdit(productionId) {
   adminEditingProductionId = record.id;
   $("adminProductionAs").value = record.as_per_qty;
   $("adminProductionTrue").value = record.true_qty;
-  $("adminProductionFuelRate").value = record.fuel_rate ?? "";
+  $("adminProductionFuelRate").value = inputNumber(record.fuel_rate);
   $("adminProductionRemarks").value = record.remarks || "";
   $("adminProductionReasonWrap").classList.remove("hidden");
   $("adminProductionEditorTitle").textContent = `Edit production record #${record.id}`;
@@ -962,7 +962,7 @@ async function correctAdminReceipt(transactionId) {
     const form = await openDialog({
       title: "Correct fuel receipt",
       fields: [
-        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", required: true, value: transaction.quantity,
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.01", required: true, value: transaction.quantity,
           validate: (value) => (value <= 0 ? "Quantity must be greater than zero." : "") },
         { name: "source", label: "Received from", type: "select", vesselPicker: true, options: sourceOptions, value: transaction.source_vessel_id ?? "" },
         { name: "fuelSource", label: "Source name (for a manual source)", value: transaction.fuel_source || "",
@@ -1015,7 +1015,7 @@ async function correctAdminAdjustment(transactionId) {
       fields: [
         { name: "direction", label: "Direction", type: "select", value: transaction.adjustment_direction || "IN",
           options: [["IN", "Add fuel (IN)"], ["OUT", "Remove fuel (OUT)"]] },
-        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", required: true, value: transaction.quantity,
+        { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.01", required: true, value: transaction.quantity,
           validate: (value) => (value <= 0 ? "Quantity must be greater than zero." : "") },
         { name: "reason", label: "Reason for the correction", type: "textarea", required: true, rows: 2 },
       ],
@@ -1049,11 +1049,11 @@ async function correctAdminTransfer(transferId) {
     if (!transfer) throw Error("Transfer not found for this shift.");
     const hasReceipt = transfer.status !== "INITIATED";
     const fields = [
-      { name: "initiated", label: "Quantity sent (L)", type: "number", min: 0, step: "0.001", required: true, value: transfer.initiated_quantity,
+      { name: "initiated", label: "Quantity sent (L)", type: "number", min: 0, step: "0.01", required: true, value: transfer.initiated_quantity,
         validate: (value) => (value <= 0 ? "Quantity must be greater than zero." : "") },
     ];
     if (hasReceipt) {
-      fields.push({ name: "received", label: "Quantity received (L)", type: "number", min: 0, step: "0.001", required: true, value: transfer.received_quantity,
+      fields.push({ name: "received", label: "Quantity received (L)", type: "number", min: 0, step: "0.01", required: true, value: transfer.received_quantity,
         validate: (value, values) => (value < 0 ? "Cannot be negative." : value > values.initiated ? "Received cannot be more than sent." : "") });
     }
     fields.push(

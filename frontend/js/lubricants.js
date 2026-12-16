@@ -178,7 +178,7 @@ async function addLubricantToVessel() {
     message: "Enter the stock on board on the day tracking starts. Changes before that date can't be recorded.",
     fields: [
       { name: "lubricant_id", label: "Lubricant", type: "select", options: choices.map((x) => [x.id, `${x.name} (${x.unit})`]) },
-      { name: "opening_quantity", label: "Stock on board", type: "number", value: 0, min: 0, step: "0.001", required: true,
+      { name: "opening_quantity", label: "Stock on board", type: "number", value: 0, min: 0, step: "0.01", required: true,
         validate: (v) => (v < 0 ? "Stock can't be negative." : "") },
       { name: "opening_date", label: "As of date", type: "date", value: today(), required: true,
         validate: (v) => (v > today() ? "The date can't be in the future." : "") },
