@@ -230,6 +230,29 @@ async function uploadSelectedTransferNote() {
   }
 }
 
+// Remove a transfer note attached by mistake (e.g. the wrong picture).
+// The server allows it for the uploader while the shift is open, and for
+// administrators at any time; the file itself is kept and the removal is
+// audited. An approved transfer still needs a note before the shift closes.
+async function removeTransferNote(transferId, linkId, afterRemove = loadShiftAttachments) {
+  try {
+    const reason = await uiPrompt(
+      `Why remove this note from Transfer #${transferId}? Upload the right note afterwards, because the shift can't close while an approved transfer has none.`,
+      "Wrong picture attached",
+      { title: "Remove transfer note", required: true, confirmLabel: "Remove note", danger: true },
+    );
+    if (reason === null) return;
+    await api(`/api/transfers/${Number(transferId)}/attachments/${Number(linkId)}`, {
+      method: "DELETE",
+      body: JSON.stringify({ reason: reason.trim() }),
+    });
+    message(`Transfer note removed from Transfer #${transferId}.`, "success");
+    await afterRemove();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
 function chooseTransferNoteFile() {
   const input = $("transferNoteFile");
   if (input.files?.length) {
@@ -351,8 +374,13 @@ async function loadShiftAttachments() {
           type: "TRANSFER NOTE",
           filename:
             `Transfer #${transfer.id} — ` +
-            `Note ${index + 1} of 5`,
+            `Note ${index + 1} of 5` +
+            (note.original_filename ? ` (${note.original_filename})` : ""),
           attachment_id: note.attachment_id,
+          delete_action: isAdmin() || canCorrectOwnEntry(note.uploaded_by_user_id)
+            ? `removeTransferNote(${Number(transfer.id)}, ${Number(note.id)})`
+            : null,
+          delete_label: "Remove",
         });
       });
     }
@@ -385,7 +413,7 @@ async function loadShiftAttachments() {
               >
                 View
               </a>
-              ${item.delete_action ? `<button class="btn btn-sm btn-danger" type="button" onclick="${item.delete_action}">Delete</button>` : ""}
+              ${item.delete_action ? `<button class="btn btn-sm btn-danger" type="button" onclick="${item.delete_action}">${item.delete_label || "Delete"}</button>` : ""}
             </div>
           </div>
         `,

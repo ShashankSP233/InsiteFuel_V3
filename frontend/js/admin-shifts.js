@@ -254,7 +254,7 @@ async function loadAdminShiftSupplementary(
     transfersForShift.map((transfer) => {
       const documents = notesByTransfer.get(transfer.id) || [];
       const documentLinks = documents.length
-        ? documents.map((note) => `<a href="#" onclick="viewShiftAttachment(${note.attachment_id}); return false;">#${note.attachment_id}</a>`).join(" ")
+        ? documents.map((note) => `<span class="transfer-doc"><a href="#" title="${esc(note.original_filename || "")}" onclick="viewShiftAttachment(${note.attachment_id}); return false;">#${note.attachment_id}</a><button class="btn btn-sm btn-ghost" type="button" title="Remove this note" aria-label="Remove note #${note.attachment_id}" onclick="removeTransferNote(${Number(transfer.id)}, ${Number(note.id)}, () => viewAdminShift(adminSelectedShift.id))">×</button></span>`).join(" ")
         : "-";
       const actionList = [];
       if (shift.status === "OPEN" && !["REJECTED", "VOIDED"].includes(transfer.status)) {

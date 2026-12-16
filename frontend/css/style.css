@@ -2903,3 +2903,7 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+
+/* Transfer note link with its remove button (Shift management). */
+.transfer-doc { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.transfer-doc .btn { padding: 0 6px; min-height: 0; line-height: 1.4; }

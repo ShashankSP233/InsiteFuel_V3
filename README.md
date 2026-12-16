@@ -186,7 +186,10 @@ shift, even if that shift is already closed.
   (`INSITEFUEL_SOUNDING_DEADLINE_HOUR` / `_MINUTE`), the same deadline for
   Morning and Evening.
 - **Transfer notes** belong to a transfer: at most 5. Approval does not need
-  one, but closing a shift with an approved transfer does.
+  one, but closing a shift with an approved transfer does. A note attached by
+  mistake can be removed (with a reason, audited; the file is kept): by the
+  person who uploaded it while the shift is open and the vessel's latest, or by
+  an administrator at any time, from the shift page or Shift management.
 - **Uploads** are JPEG, PNG, WebP or PDF, up to 10 MB. The type is decided by
   the file's content, not its name or what the browser says. Files are stored
   in `<storage>/attachments`.

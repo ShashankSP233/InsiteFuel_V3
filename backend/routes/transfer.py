@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.dependencies import get_current_user, require_roles
+from backend.models.attachment import Attachment
 from backend.models.fuel import FuelTransaction
 from backend.models.shift import Shift
 from backend.models.transfer import FuelTransfer, TransferStatus
@@ -26,6 +27,7 @@ from backend.schemas.transfer import (
 
 from backend.schemas.transfer_attachment import (
     TransferAttachmentCreate,
+    TransferAttachmentDelete,
     TransferAttachmentResponse,
 )
 from backend.services.transfer_attachment_service import (
@@ -382,7 +384,7 @@ def list_transfer_attachments(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        return TransferAttachmentService.list_attachments(
+        links = TransferAttachmentService.list_attachments(
             db=db,
             transfer_id=transfer_id,
         )
@@ -392,6 +394,50 @@ def list_transfer_attachments(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
+
+    # Name and uploader let the page show who may remove each note.
+    files = {
+        row.id: row
+        for row in db.scalars(
+            select(Attachment).where(
+                Attachment.id.in_([link.attachment_id for link in links])
+            )
+        )
+    } if links else {}
+    return [
+        TransferAttachmentResponse(
+            id=link.id,
+            transfer_id=link.transfer_id,
+            attachment_id=link.attachment_id,
+            created_at=link.created_at,
+            original_filename=getattr(files.get(link.attachment_id), "original_filename", None),
+            uploaded_by_user_id=getattr(files.get(link.attachment_id), "uploaded_by_user_id", None),
+        )
+        for link in links
+    ]
+
+
+@router.delete(
+    "/{transfer_id}/attachments/{link_id}",
+    response_model=dict,
+)
+def remove_transfer_attachment(
+    transfer_id: int,
+    link_id: int,
+    data: TransferAttachmentDelete,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Remove a wrongly attached transfer note (own notes on an open shift, any for admins)."""
+    TransferAttachmentService.remove_attachment(
+        db=db,
+        transfer_id=transfer_id,
+        link_id=link_id,
+        user=current_user,
+        reason=data.reason,
+    )
+    db.commit()
+    return {"removed": True, "link_id": link_id}
 
 @router.get(
     "/{transfer_id}",

@@ -41,6 +41,7 @@ const AUDIT_CORRECTIONS = new Set([
   "CORRECT_APPROVED_TRANSFER", "VOID_TRANSFER", "RECORD_BALANCE_NEUTRAL_TRANSFER_LEDGER",
   "UPDATE_SOUNDING", "DELETE_SOUNDING", "UPDATE_PRODUCTION_RECORD",
   "DELETE_PRODUCTION_RECORD", "DELETE_ATTACHMENT", "REMOVE_SHIFT_ATTACHMENT_LINK",
+  "REMOVE_TRANSFER_ATTACHMENT",
 ]);
 
 // field -> [label, kind]. Kinds drive formatting; unknown fields fall back
@@ -331,6 +332,8 @@ function auditSentence(entry) {
       return "added report-only ledger entries for the transfer (fuel balances were not changed)";
     case "ADD_TRANSFER_ATTACHMENT":
       return "attached a document to the transfer";
+    case "REMOVE_TRANSFER_ATTACHMENT":
+      return `removed a transfer note${o.original_filename ? ` (${esc(o.original_filename)})` : ""} from the transfer (the file itself was kept)`;
 
     // Fuel issues
     case "CREATE_FUEL_ISSUE":
