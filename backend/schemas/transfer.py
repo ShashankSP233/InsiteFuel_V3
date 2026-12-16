@@ -68,6 +68,10 @@ class TransferResponse(BaseModel):
 
     created_at: datetime
 
+    voided_at: datetime | None = None
+    voided_by_user_id: int | None = None
+    void_reason: str | None = None
+
 class TransferCorrection(BaseModel):
     initiated_quantity: Decimal | None = Field(
         default=None,
@@ -99,4 +103,8 @@ class AdminTransferCorrection(BaseModel):
 
 
 class BalanceNeutralTransferLedgerRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class AdminTransferVoid(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)

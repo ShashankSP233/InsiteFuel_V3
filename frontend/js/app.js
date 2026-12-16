@@ -68,6 +68,25 @@ const ROLE_LABELS = { ADMIN: "Administrator", MANAGER: "Manager", OPERATOR: "Ope
 const isAdmin = () => me?.role === "ADMIN";
 const isManager = () => ["MANAGER", "ADMIN"].includes(me?.role);
 
+// id -> display name, loaded for administrators (the users API is admin-only).
+let userNames = new Map();
+
+async function loadUserNames() {
+  if (!isAdmin()) return;
+  try {
+    const users = await api("/api/users");
+    userNames = new Map(users.map((user) => [Number(user.id), user.full_name || user.username]));
+  } catch (_) {
+    userNames = new Map();
+  }
+}
+
+function userDisplayName(userId) {
+  if (userId === null || userId === undefined) return "System";
+  if (me && Number(userId) === Number(me.id)) return me.full_name || me.username;
+  return userNames.get(Number(userId)) || `User #${userId}`;
+}
+
 function initials(name) {
   return String(name || "?")
     .trim()
@@ -608,7 +627,7 @@ async function init() {
   $("userAvatar").textContent = initials(displayName);
   updateOpeningFuelPermission();
   showPage("shift", { load: false });
-  await loadMaster();
+  await Promise.all([loadMaster(), loadUserNames()]);
   ["shiftDate", "productionDate", "soundingDate", "dashTo", "transferDate", "adminShiftFrom", "adminShiftTo", "shiftArchiveFrom", "shiftArchiveTo"].forEach(
     (id) => ($(id).value = today()),
   );
@@ -1825,11 +1844,57 @@ async function loadTransferReport() {
   table("transferReportList", ["ID", "From", "To", "Shift date", "Initiated (L)", "Received (L)", "Loss (L)", "Status", "Notes", "Manager remark", "Actions"], rows.map((row) => [
     row.id, esc(row.from_vessel), esc(row.to_vessel), formatDateOnly(row.shift_date),
     litres(row.initiated_quantity), litres(row.received_quantity), litres(row.loss_quantity),
-    esc(row.status), esc(row.notes || "—"), esc(row.manager_remark || "—"),
-    row.status === "BALANCES_UPDATED" && ["MISSING", "PARTIAL"].includes(row.ledger_state)
-      ? `<button class="btn btn-sm" onclick="recordBalanceNeutralTransfer(${row.id})">Add to fuel transactions</button>`
-      : esc(row.ledger_state || "—"),
+    statusPill(row.status), esc(row.notes || "—"), esc(row.manager_remark || "—"),
+    [
+      row.status === "BALANCES_UPDATED" && ["MISSING", "PARTIAL"].includes(row.ledger_state)
+        ? `<button class="btn btn-sm" onclick="recordBalanceNeutralTransfer(${row.id})">Add to fuel transactions</button>`
+        : "",
+      !["REJECTED", "VOIDED"].includes(row.status)
+        ? `<button class="btn btn-sm btn-danger" onclick="voidTransfer(${row.id}, loadTransferReport)">Void</button>`
+        : "",
+    ].join(" ") || "—",
   ]));
+}
+
+// Void a transfer: reverses its effect on both vessels and recalculates every
+// later shift. Always shows the impact preview first.
+async function voidTransfer(transferId, afterVoid = null) {
+  try {
+    if (!isAdmin()) throw Error("Only an administrator can void transfers.");
+    const transfer = await api(`/api/transfers/${transferId}`);
+    const summary =
+      `Transfer #${transfer.id}: ${vesselNameById(transfer.from_vessel_id)} → ${vesselNameById(transfer.to_vessel_id)}, ` +
+      `${litres(transfer.initiated_quantity)} L sent` +
+      (transfer.received_quantity != null ? `, ${litres(transfer.received_quantity)} L received` : "") +
+      ` · ${statusLabel(transfer.status)}`;
+    const affectsBalances = ["APPROVED", "BALANCES_UPDATED"].includes(transfer.status);
+    const form = await openDialog({
+      title: "Void transfer",
+      message: `${summary}\n\n${affectsBalances
+        ? "Voiding gives the fuel back to the source vessel, takes it off the receiving vessel and recalculates every later shift of both vessels. The original entries stay in the ledger alongside the reversal."
+        : "This transfer hasn't changed any balance yet, so voiding only cancels it."}`,
+      fields: [{ name: "reason", label: "Reason for voiding", type: "textarea", required: true, rows: 2 }],
+      confirmLabel: affectsBalances ? "Preview effect" : "Continue",
+      danger: !affectsBalances,
+    });
+    if (!form) return;
+    const reason = form.reason.trim();
+    const voided = await confirmWithImpact({
+      title: "Void transfer",
+      url: `/api/transfers/admin/${transfer.id}/void`,
+      body: { reason },
+      intro: summary,
+      reason,
+      confirmLabel: "Void transfer",
+      danger: true,
+    });
+    if (!voided) return;
+    message(`Transfer #${transfer.id} voided${affectsBalances ? " and balances recalculated" : ""}.`, "success");
+    if (afterVoid) await afterVoid();
+    else if (adminSelectedShift) await viewAdminShift(adminSelectedShift.id, true);
+  } catch (e) {
+    message(e.message, "error");
+  }
 }
 
 async function recordBalanceNeutralTransfer(transferId) {
@@ -6178,9 +6243,14 @@ async function loadAdminShiftSupplementary(
       const documentLinks = documents.length
         ? documents.map((note) => `<a href="#" onclick="viewShiftAttachment(${note.attachment_id}); return false;">#${note.attachment_id}</a>`).join(" ")
         : "-";
-      const actions = shift.status === "OPEN" && transfer.status !== "REJECTED"
-        ? `<button class="btn btn-sm" onclick="correctAdminTransfer(${transfer.id})">Correct</button>`
-        : "—";
+      const actionList = [];
+      if (shift.status === "OPEN" && !["REJECTED", "VOIDED"].includes(transfer.status)) {
+        actionList.push(`<button class="btn btn-sm" onclick="correctAdminTransfer(${transfer.id})">Correct</button>`);
+      }
+      if (!["REJECTED", "VOIDED"].includes(transfer.status)) {
+        actionList.push(`<button class="btn btn-sm btn-danger" onclick="voidTransfer(${transfer.id})">Void</button>`);
+      }
+      const actions = actionList.join(" ") || "—";
       return [
         `#${transfer.id}`,
         `${esc(chartVesselName(transfer.from_vessel_id))} / #${transfer.from_shift_id}`,
@@ -6189,14 +6259,18 @@ async function loadAdminShiftSupplementary(
         transfer.received_quantity == null ? "—" : `${litres(transfer.received_quantity)} L`,
         transfer.loss_quantity == null ? "—" : `${litres(transfer.loss_quantity)} L`,
         esc(formatDateTime(transfer.transfer_date)),
-        esc(transfer.status),
-        esc(
-          `Initiated ${formatDateTime(transfer.initiated_at)} by #${transfer.initiated_by_user_id}; ` +
-          `received ${formatDateTime(transfer.received_at)} by #${transfer.received_by_user_id ?? "—"}; ` +
-          `reviewed ${formatDateTime(transfer.reviewed_at)} by #${transfer.reviewed_by_user_id ?? "—"}; ` +
-          `approved ${formatDateTime(transfer.approved_at)} by #${transfer.approved_by_user_id ?? "—"}`,
-        ),
-        esc([transfer.notes, transfer.manager_remark].filter(Boolean).join(" · ") || "-"),
+        statusPill(transfer.status),
+        [
+          ["Initiated", transfer.initiated_at, transfer.initiated_by_user_id],
+          ["Received", transfer.received_at, transfer.received_by_user_id],
+          ["Reviewed", transfer.reviewed_at, transfer.reviewed_by_user_id],
+          ["Approved", transfer.approved_at, transfer.approved_by_user_id],
+          ["Voided", transfer.voided_at, transfer.voided_by_user_id],
+        ]
+          .filter(([, at]) => at)
+          .map(([label, at, userId]) => `<div class="muted">${label} ${esc(formatDateTime(at))} by ${esc(userDisplayName(userId))}</div>`)
+          .join(""),
+        esc([transfer.notes, transfer.manager_remark, transfer.void_reason && `Voided: ${transfer.void_reason}`].filter(Boolean).join(" · ") || "-"),
         documentLinks,
         actions,
       ];

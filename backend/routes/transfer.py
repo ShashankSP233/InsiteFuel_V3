@@ -16,6 +16,7 @@ from backend.models.vessel import Vessel
 from backend.models.user import User, UserRole
 from backend.schemas.transfer import (
     AdminTransferCorrection,
+    AdminTransferVoid,
     TransferApprove,
     TransferCorrection,
     TransferCreate,
@@ -567,6 +568,42 @@ def correct_approved_transfer(
     except ValueError as exc:
         db.rollback()
 
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+
+@router.post(
+    "/admin/{transfer_id}/void",
+    response_model=TransferResponse,
+)
+def admin_void_transfer(
+    transfer_id: int,
+    data: AdminTransferVoid,
+    dry_run: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+):
+    """Void a transfer and rebalance both vessels (preview with ?dry_run=true)."""
+
+    def action():
+        return TransferService.void_transfer(
+            db,
+            transfer_id=transfer_id,
+            voided_by_user_id=current_user.id,
+            reason=data.reason,
+        )
+
+    if dry_run:
+        return preview_response(db, action)
+    try:
+        transfer = action()
+        db.commit()
+        db.refresh(transfer)
+        return transfer
+    except ValueError as exc:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),

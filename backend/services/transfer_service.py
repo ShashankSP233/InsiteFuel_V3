@@ -769,6 +769,177 @@ class TransferService:
         return transfer
 
     @staticmethod
+    def void_transfer(
+        db: Session,
+        *,
+        transfer_id: int,
+        voided_by_user_id: int,
+        reason: str,
+    ) -> FuelTransfer:
+        """Remove a transfer and rebalance both vessels.
+
+        The ledger is append-only: the transfer's current balance-affecting
+        entries (after any corrections) are cancelled with reversal entries,
+        both shifts are recalculated and every later shift of either vessel
+        is reconciled. Transfers that never reached the ledger are simply
+        marked VOIDED. Balance-neutral ledger rows (affects_balance=False)
+        never changed a balance, so they need no reversal.
+        """
+        reason = (reason or "").strip()
+        if not reason:
+            raise ValueError("A reason is required to void a transfer.")
+
+        transfer = db.scalar(
+            select(FuelTransfer).where(FuelTransfer.id == transfer_id).with_for_update()
+        )
+        if transfer is None:
+            raise ValueError("Transfer not found.")
+        status = getattr(transfer.status, "value", transfer.status)
+        if status == TransferStatus.VOIDED.value:
+            raise ValueError("This transfer has already been voided.")
+        if status == TransferStatus.REJECTED.value:
+            raise ValueError("Rejected transfers never changed any balance and cannot be voided.")
+
+        FuelService.lock_vessels(db, [transfer.from_vessel_id, transfer.to_vessel_id])
+        from_shift = db.get(Shift, transfer.from_shift_id)
+        to_shift = db.get(Shift, transfer.to_shift_id)
+        if from_shift is None or to_shift is None:
+            raise ValueError("Both transfer shifts must exist.")
+
+        # Net balance effect per shift of every ledger row belonging to this
+        # transfer: the original TRANSFER rows plus all corrections and
+        # reversals chained to them through reference_id.
+        linked: dict[int, FuelTransaction] = {
+            row.id: row
+            for row in db.scalars(
+                select(FuelTransaction).where(
+                    FuelTransaction.reference_type == "TRANSFER",
+                    FuelTransaction.reference_id == transfer.id,
+                )
+            ).all()
+        }
+        # correct_approved_transfer references the transfer id (not a ledger
+        # row) when it adds a TRANSFER_IN where none existed before.
+        linked.update({
+            row.id: row
+            for row in db.scalars(
+                select(FuelTransaction).where(
+                    FuelTransaction.reference_type == "TRANSFER_CORRECTION",
+                    FuelTransaction.reference_id == transfer.id,
+                    FuelTransaction.shift_id == transfer.to_shift_id,
+                    FuelTransaction.remarks.like(f"Corrected transfer #{transfer.id}:%"),
+                )
+            ).all()
+        })
+        frontier = set(linked)
+        while frontier:
+            children = db.scalars(
+                select(FuelTransaction).where(
+                    FuelTransaction.reference_type.in_(
+                        ("TRANSFER_CORRECTION", "TRANSFER_CORRECTION_REVERSAL")
+                    ),
+                    FuelTransaction.reference_id.in_(frontier),
+                )
+            ).all()
+            frontier = {row.id for row in children if row.id not in linked}
+            linked.update({row.id: row for row in children})
+
+        net_by_shift: dict[int, Decimal] = {}
+        vessel_by_shift: dict[int, int] = {}
+        for row in linked.values():
+            if row.affects_balance is False:
+                continue
+            sign = 1 if row.transaction_type == FuelTransactionType.TRANSFER_IN.value else -1
+            net_by_shift[row.shift_id] = net_by_shift.get(row.shift_id, Decimal("0")) + sign * Decimal(str(row.quantity))
+            vessel_by_shift[row.shift_id] = row.vessel_id
+
+        reversals: list[FuelTransaction] = []
+        touched_shifts: list[Shift] = []
+        for shift_id, net in sorted(net_by_shift.items()):
+            if net == 0:
+                continue
+            # A shift that lost fuel to the transfer gets it back, and vice versa.
+            returning = net < 0
+            reversals.append(FuelTransaction(
+                shift_id=shift_id,
+                vessel_id=vessel_by_shift[shift_id],
+                transaction_type=(
+                    FuelTransactionType.TRANSFER_IN.value if returning
+                    else FuelTransactionType.TRANSFER_OUT.value
+                ),
+                quantity=abs(net),
+                reference_type="TRANSFER_VOID_REVERSAL",
+                reference_id=transfer.id,
+                remarks=(
+                    f"Transfer #{transfer.id} voided: {abs(net)} L "
+                    f"{'returned' if returning else 'removed'}"
+                ),
+                created_by_user_id=voided_by_user_id,
+            ))
+            touched_shifts.append(db.get(Shift, shift_id))
+
+        db.add_all(reversals)
+        db.flush()
+
+        dry_run = bool(db.info.get("dry_run"))
+        reconciled = 0
+        for shift in touched_shifts:
+            FuelService.recalculate_shift(db, shift.id)
+            if FuelService.has_later_shift(db, shift):
+                reconciled += len(FuelService.reconcile_downstream_shifts(
+                    db,
+                    shift_id=shift.id,
+                    reconciled_by_user_id=voided_by_user_id,
+                    reason=f"Void transfer #{transfer.id}: {reason}",
+                ))
+            elif shift.calculated_closing_fuel is not None and shift.calculated_closing_fuel < 0 and not dry_run:
+                raise ValueError(
+                    f"Voiding this transfer would leave {FuelService.shift_label(db, shift)} "
+                    f"at {shift.calculated_closing_fuel:,.0f} L. Correct that shift first."
+                )
+
+        old_values = {
+            "status": status,
+            "initiated_quantity": str(transfer.initiated_quantity),
+            "received_quantity": (
+                str(transfer.received_quantity) if transfer.received_quantity is not None else None
+            ),
+        }
+        transfer.status = TransferStatus.VOIDED
+        transfer.voided_at = now_ist()
+        transfer.voided_by_user_id = voided_by_user_id
+        transfer.void_reason = reason
+        db.flush()
+
+        AuditService.log(
+            db=db,
+            user_id=voided_by_user_id,
+            action="VOID_TRANSFER",
+            entity="transfers",
+            entity_id=transfer.id,
+            old_values=old_values,
+            new_values={
+                "status": TransferStatus.VOIDED.value,
+                "from_vessel_id": transfer.from_vessel_id,
+                "to_vessel_id": transfer.to_vessel_id,
+                "from_shift_id": transfer.from_shift_id,
+                "to_shift_id": transfer.to_shift_id,
+                "reversal_transaction_ids": [entry.id for entry in reversals],
+            },
+            reason=reason,
+            details=(
+                f"Transfer #{transfer.id} voided. "
+                + (
+                    f"{len(reversals)} reversal ledger entr{'y' if len(reversals) == 1 else 'ies'} added; "
+                    f"{reconciled} later shift(s) recalculated."
+                    if reversals
+                    else "It had not changed any fuel balance."
+                )
+            ),
+        )
+        return transfer
+
+    @staticmethod
     def _get_current_transfer_ledger_transaction(
         db: Session,
         transfer_id: int,

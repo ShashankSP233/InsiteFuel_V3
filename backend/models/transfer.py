@@ -16,6 +16,8 @@ class TransferStatus(str, Enum):
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
     BALANCES_UPDATED = "BALANCES_UPDATED"
+    # Removed by an administrator; any ledger effect has been reversed.
+    VOIDED = "VOIDED"
 
 
 class FuelTransfer(Base):
@@ -150,4 +152,20 @@ class FuelTransfer(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_ist,
+    )
+
+    # Set when an administrator voids the transfer.
+    voided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    voided_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+
+    void_reason: Mapped[str | None] = mapped_column(
+        String(1000),
+        nullable=True,
     )
