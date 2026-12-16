@@ -43,19 +43,275 @@ function message(text, type = "info") {
   const kind =
     type === "error" ? "err" : type === "success" ? "ok" : type === "warn" ? "warn" : "";
   const role = type === "error" ? "alert" : "status";
+  // Errors and warnings usually need reading, so they stay up longer.
+  const duration = type === "error" ? 8000 : type === "warn" ? 6000 : 3500;
   $("globalMsg").innerHTML =
-    `<div class="note note-${kind} global-toast" role="${role}" aria-live="${type === "error" ? "assertive" : "polite"}">
+    `<div class="note note-${kind} global-toast" role="${role}" aria-live="${type === "error" ? "assertive" : "polite"}" style="--toast-duration:${duration}ms">
       <span class="global-toast-text">${esc(text)}</span>
       <button class="global-toast-close" type="button" aria-label="Dismiss notification" title="Dismiss" onclick="dismissMessage()">&times;</button>
       <span class="global-toast-progress" aria-hidden="true"><span></span></span>
     </div>`;
-  globalMessageTimer = setTimeout(dismissMessage, 3000);
+  globalMessageTimer = setTimeout(dismissMessage, duration);
 }
 
 function dismissMessage() {
   clearTimeout(globalMessageTimer);
   globalMessageTimer = null;
   $("globalMsg").replaceChildren();
+}
+
+// ============================================================
+// ROLES, NAVIGATION AND SHARED UI HELPERS
+// ============================================================
+
+const ROLE_LABELS = { ADMIN: "Administrator", MANAGER: "Manager", OPERATOR: "Operator" };
+const isAdmin = () => me?.role === "ADMIN";
+const isManager = () => ["MANAGER", "ADMIN"].includes(me?.role);
+
+function initials(name) {
+  return String(name || "?")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || "")
+    .join("") || "?";
+}
+
+// Page metadata: title, subtitle, minimum role and the loader run on entry.
+const PAGES = {
+  shift: { title: "Fuel shift", subtitle: "Record fuel received, engine running and attachments, then close the shift." },
+  transfers: { title: "Transfers", subtitle: "Move fuel between vessels and issue fuel to untracked vessels." },
+  dashboard: { title: "Dashboard", subtitle: "Fuel balances, consumption and efficiency across the fleet.", role: "MANAGER" },
+  reports: { title: "Reports", subtitle: "Shift-by-shift fuel report with CSV and Excel export.", role: "MANAGER" },
+  charts: { title: "Charts", subtitle: "Compare consumption and engine performance between vessels.", role: "MANAGER" },
+  production: { title: "Production", subtitle: "Production quantities recorded against shifts.", role: "MANAGER" },
+  soundings: { title: "Soundings", subtitle: "Sounding photos per shift and vessels with missing soundings.", role: "MANAGER" },
+  masters: { title: "Masters", subtitle: "Projects, sites, vessels, equipment and thresholds.", role: "MANAGER" },
+  adminShifts: { title: "Shift management", subtitle: "Find any shift, correct its records and reconcile later shifts.", role: "ADMIN" },
+  audit: { title: "Audit log", subtitle: "Every change made in the system, who made it and why.", role: "ADMIN" },
+  users: { title: "Users & backup", subtitle: "User accounts, roles, project access and database backups.", role: "ADMIN" },
+  iotInbox: { title: "IoT inbox", subtitle: "Data received from on-board sensors and its processing status.", role: "ADMIN" },
+};
+
+function canAccessPage(page) {
+  const required = PAGES[page]?.role;
+  if (!required) return true;
+  return required === "ADMIN" ? isAdmin() : isManager();
+}
+
+async function showPage(page, { load = true } = {}) {
+  if (!PAGES[page] || !$(page)) return;
+  if (!canAccessPage(page)) {
+    message("You don't have access to that page.", "error");
+    return;
+  }
+  document.querySelectorAll(".tabPage").forEach((x) => x.classList.toggle("hidden", x.id !== page));
+  document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("active", x.dataset.page === page));
+  $("pageTitle").textContent = PAGES[page].title;
+  $("pageSubtitle").textContent = PAGES[page].subtitle;
+  document.title = `${PAGES[page].title} · InsiteFuel`;
+  toggleSidebar(false);
+  window.scrollTo({ top: 0 });
+  if (!load) return;
+  try {
+    if (page === "transfers") {
+      await loadTransfers();
+      if (me.role === "OPERATOR") showTransferView("issues");
+    }
+    if (page === "production") await loadProduction();
+    if (page === "soundings") await loadSoundingShift();
+    if (page === "dashboard") await loadDashboard();
+    if (page === "reports") await loadShiftFuelReport();
+    if (page === "charts") await loadCharts();
+    if (page === "users") await loadUsers();
+    if (page === "adminShifts") await loadAdminShifts();
+    if (page === "audit") await loadAudit(true);
+    if (page === "iotInbox") await loadIotPayloads();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+function toggleSidebar(force) {
+  const open = force ?? !document.body.classList.contains("nav-open");
+  document.body.classList.toggle("nav-open", open);
+}
+
+// Human-readable labels and colours for workflow statuses.
+const STATUS_META = {
+  OPEN: ["Open", "ok"],
+  CLOSED: ["Closed", "gray"],
+  INITIATED: ["Initiated", "info"],
+  RECEIVING_CONFIRMED: ["Received", "violet"],
+  MANAGER_REVIEW: ["Awaiting review", "warn"],
+  APPROVED: ["Approved", "ok"],
+  BALANCES_UPDATED: ["Balances updated", "ok"],
+  REJECTED: ["Rejected", "bad"],
+  VOIDED: ["Voided", "gray"],
+  PENDING: ["Pending", "warn"],
+  PROCESSED: ["Processed", "ok"],
+  READY: ["Ready", "info"],
+  AWAITING_MAPPING: ["Awaiting mapping", "warn"],
+  DUPLICATE: ["Duplicate", "gray"],
+  FAILED: ["Failed", "bad"],
+};
+
+function statusLabel(status) {
+  return STATUS_META[status]?.[0] || String(status ?? "—").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
+}
+
+function statusPill(status) {
+  const tone = STATUS_META[status]?.[1] || "gray";
+  return `<span class="pill pill-${tone}">${esc(statusLabel(status))}</span>`;
+}
+
+function shiftNameLabel(name) {
+  return name === "MORNING" ? "Morning" : name === "EVENING" ? "Evening" : String(name || "");
+}
+
+// ============================================================
+// DIALOGS — styled replacements for prompt() / confirm()
+// ============================================================
+
+// openDialog resolves with the field values (object keyed by field name)
+// when confirmed, or null when cancelled.
+//   fields: [{ name, label, type, value, options, required, help, min, step,
+//              placeholder, rows, validate(value, values) -> error string }]
+function openDialog({
+  title,
+  message: text = "",
+  html = "",
+  fields = [],
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
+  danger = false,
+  wide = false,
+  confirmDisabled = false,
+} = {}) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "modal-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    const titleId = `dlg-${Date.now()}`;
+    overlay.setAttribute("aria-labelledby", titleId);
+
+    const fieldHtml = fields
+      .map((field, index) => {
+        const id = `${titleId}-f${index}`;
+        const value = field.value ?? "";
+        const required = field.required ? " required" : "";
+        let control;
+        if (field.type === "select") {
+          control = `<select id="${id}" name="${esc(field.name)}"${required}>${(field.options || [])
+            .map((option) => {
+              const [optionValue, optionLabel] = Array.isArray(option) ? option : [option, option];
+              return `<option value="${esc(optionValue)}"${String(optionValue) === String(value) ? " selected" : ""}>${esc(optionLabel)}</option>`;
+            })
+            .join("")}</select>`;
+        } else if (field.type === "textarea") {
+          control = `<textarea id="${id}" name="${esc(field.name)}" rows="${field.rows || 3}" maxlength="${field.maxlength || 1000}" placeholder="${esc(field.placeholder || "")}"${required}>${esc(value)}</textarea>`;
+        } else {
+          const extra = [
+            field.min != null ? `min="${field.min}"` : "",
+            field.step != null ? `step="${field.step}"` : "",
+            field.maxlength ? `maxlength="${field.maxlength}"` : "",
+          ].join(" ");
+          control = `<input id="${id}" name="${esc(field.name)}" type="${field.type || "text"}" value="${esc(value)}" placeholder="${esc(field.placeholder || "")}" ${extra}${required}>`;
+        }
+        return `<div class="field">
+            <label for="${id}">${esc(field.label)}${field.required ? "" : ' <span class="muted">(optional)</span>'}</label>
+            ${control}
+            ${field.help ? `<div class="field-help">${esc(field.help)}</div>` : ""}
+            <div class="field-error hidden"></div>
+          </div>`;
+      })
+      .join("");
+
+    overlay.innerHTML = `
+      <form class="modal${wide ? " modal-wide" : ""}" novalidate>
+        <div class="modal-title" id="${titleId}">${esc(title)}</div>
+        <div class="modal-body">
+          ${text ? `<div class="modal-message">${esc(text)}</div>` : ""}
+          ${html}
+          ${fieldHtml}
+          <div class="note note-err dialog-error hidden"></div>
+        </div>
+        <div class="modal-actions">
+          ${cancelLabel ? `<button type="button" class="btn btn-ghost" data-cancel>${esc(cancelLabel)}</button>` : ""}
+          <button type="submit" class="btn ${danger ? "btn-danger-solid" : "btn-primary"}"${confirmDisabled ? " disabled" : ""}>${esc(confirmLabel)}</button>
+        </div>
+      </form>`;
+
+    const form = overlay.querySelector("form");
+    const previouslyFocused = document.activeElement;
+    const close = (result) => {
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      previouslyFocused?.focus?.();
+      resolve(result);
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        close(null);
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    overlay.addEventListener("mousedown", (event) => {
+      if (event.target === overlay) close(null);
+    });
+    overlay.querySelector("[data-cancel]")?.addEventListener("click", () => close(null));
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const values = {};
+      fields.forEach((field) => {
+        const el = form.elements[field.name];
+        values[field.name] = field.type === "number"
+          ? (el.value.trim() === "" ? null : Number(el.value))
+          : el.value;
+      });
+      let firstInvalid = null;
+      fields.forEach((field) => {
+        const el = form.elements[field.name];
+        const errorEl = el.closest(".field").querySelector(".field-error");
+        const raw = String(el.value ?? "").trim();
+        let error = "";
+        if (field.required && !raw) error = "This field is required.";
+        else if (field.type === "number" && raw && !Number.isFinite(Number(raw))) error = "Enter a valid number.";
+        else if (field.validate) error = field.validate(values[field.name], values) || "";
+        el.classList.toggle("is-invalid", Boolean(error));
+        errorEl.textContent = error;
+        errorEl.classList.toggle("hidden", !error);
+        if (error && !firstInvalid) firstInvalid = el;
+      });
+      if (firstInvalid) {
+        firstInvalid.focus();
+        return;
+      }
+      close(values);
+    });
+
+    document.body.appendChild(overlay);
+    const firstField = form.querySelector("input, select, textarea");
+    (firstField || form.querySelector('button[type="submit"]'))?.focus();
+  });
+}
+
+async function uiConfirm(text, { title = "Please confirm", confirmLabel = "Confirm", danger = false } = {}) {
+  return (await openDialog({ title, message: text, confirmLabel, danger })) !== null;
+}
+
+// Returns the entered string, or null when cancelled (mirrors prompt()).
+async function uiPrompt(label, defaultValue = "", { title = "Enter a value", required = false, type = "text", confirmLabel = "OK", help = "" } = {}) {
+  const result = await openDialog({
+    title,
+    fields: [{ name: "value", label, value: defaultValue ?? "", required, type: type === "textarea" ? "textarea" : type, help }],
+    confirmLabel,
+  });
+  if (result === null) return null;
+  return result.value == null ? "" : String(result.value);
 }
 
 async function api(path, options = {}) {
@@ -187,8 +443,13 @@ function table(id, heads, rows) {
     "vesselsList",
     "equipmentList",
   ].includes(id);
+  // Columns whose header carries a unit, e.g. "Received (L)", hold numbers
+  // and are right-aligned.
+  const numeric = heads.map((head) => /\((L|m|m³|hr|L\/hr|hrs?)\)\s*$/i.test(String(head)));
+  const th = (head, i) => `<th${numeric[i] ? ' class="num"' : ""}>${head}</th>`;
+  const td = (cell, i) => `<td${numeric[i] ? ' class="num"' : ""}>${cell ?? ""}</td>`;
   $(id).innerHTML =
-    `${isMasterTable ? '<div class="master-table-scroll">' : ""}<table><thead><tr>${heads.map((x) => `<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.length ? rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${heads.length}" class="muted">No records.</td></tr>`}</tbody></table>${isMasterTable ? "</div>" : ""}`;
+    `${isMasterTable ? '<div class="master-table-scroll">' : ""}<table><thead><tr>${heads.map(th).join("")}</tr></thead><tbody>${rows.length ? rows.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("") : `<tr><td colspan="${heads.length}" class="muted">Nothing to show yet.</td></tr>`}</tbody></table>${isMasterTable ? "</div>" : ""}`;
 
   if (isMasterTable && rows.length > 7) {
     const scroll = $(id).querySelector(".master-table-scroll");
@@ -246,27 +507,16 @@ async function init() {
   me = await api("/api/auth/me");
   $("loginWrap").classList.add("hidden");
   $("appWrap").classList.remove("hidden");
-  $("userChip").textContent = `${me.full_name || me.username} · ${me.role}`;
+  // Role-based visibility is driven by CSS rules keyed on this attribute, so
+  // it also applies to HTML rendered later (tables, dialogs, buttons).
+  document.body.dataset.role = me.role;
+  const displayName = me.full_name || me.username;
+  $("userName").textContent = displayName;
+  $("userRole").textContent = ROLE_LABELS[me.role] || me.role;
+  $("userRole").className = `role-badge role-${me.role}`;
+  $("userAvatar").textContent = initials(displayName);
   updateOpeningFuelPermission();
-  document
-    .querySelectorAll(".management-only")
-    .forEach(
-      (x) =>
-        (x.style.display = ["MANAGER", "ADMIN"].includes(me.role)
-          ? ""
-          : "none"),
-    );
-
-  document
-    .querySelectorAll(".admin-only")
-    .forEach((x) => (x.style.display = me.role === "ADMIN" ? "" : "none"));
-  document.querySelectorAll(".manager-only").forEach((x) => {
-    x.style.display = ["MANAGER", "ADMIN"].includes(me.role) ? "" : "none";
-  });
-
-  document.querySelectorAll(".management-only").forEach((x) => {
-    x.style.display = ["MANAGER", "ADMIN"].includes(me.role) ? "" : "none";
-  });
+  showPage("shift", { load: false });
   await loadMaster();
   ["shiftDate", "productionDate", "soundingDate", "dashTo", "transferDate", "adminShiftFrom", "adminShiftTo", "shiftArchiveFrom", "shiftArchiveTo"].forEach(
     (id) => ($(id).value = today()),
@@ -557,8 +807,7 @@ async function openShift() {
     $("openingFuel").value = s.opening_fuel;
     populateShiftProductionFields();
     updateOpeningFuelPermission();
-    $("shiftState").textContent =
-      `Shift #${s.id} · ${s.status} · opening ${litres(s.opening_fuel)} L`;
+    renderShiftSummary(s);
 
     await loadShiftReport();
     await loadShiftAttachments();
@@ -635,7 +884,7 @@ async function establishInitialOpening() {
     if (!$("shiftVessel").value) {
       throw Error("Select a vessel before setting its initial opening fuel.");
     }
-    const rawOpeningFuel = prompt(
+    const rawOpeningFuel = await uiPrompt(
       "Initial opening fuel (L):",
       $("openingFuel").value || "0",
     );
@@ -668,13 +917,81 @@ async function establishInitialOpening() {
     message(e.message, "error");
   }
 }
+function vesselNameById(id) {
+  return vessels.find((v) => Number(v.id) === Number(id))?.name || `Vessel #${id}`;
+}
+
+// Summary bar under "Open or load shift": which shift is loaded, its status
+// and balances. Also applies the "later shifts exist" lock for non-admins.
+function renderShiftSummary(shift, balance = null) {
+  const el = $("shiftState");
+  if (!shift) {
+    el.className = "shift-summary is-empty";
+    el.textContent = "Select a vessel, date and shift, then open or load it.";
+    applyShiftLock(null);
+    return;
+  }
+  const item = (label, value, cls = "") =>
+    `<div class="shift-summary-item ${cls}"><div class="shift-summary-label">${esc(label)}</div><div class="shift-summary-value">${value}</div></div>`;
+  el.className = "shift-summary";
+  el.innerHTML = [
+    item("Shift", `${esc(vesselNameById(shift.vessel_id))} · ${esc(formatDateOnly(shift.shift_date))} · ${esc(shiftNameLabel(shift.shift_name))}`, "shift-summary-title"),
+    item("Status", statusPill(shift.status)),
+    item("Opening", `${litres(shift.opening_fuel)} L`),
+    item("Current balance", `${litres(balance?.closing_fuel ?? shift.calculated_closing_fuel)} L`),
+  ].join("");
+  applyShiftLock(shift);
+}
+
+const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+
+// Entries that change fuel on a shift with later shifts would alter every
+// later balance. Those are only possible from Shift Management (admin, with
+// an impact preview), so the operator forms are locked with an explanation.
+function applyShiftLock(shift) {
+  const locked = Boolean(shift && shift.status === "OPEN" && shift.has_later_shift);
+  const banner = $("shiftLockBanner");
+  ["receiptCard", "engineCard"].forEach((id) => {
+    const card = $(id);
+    card.classList.toggle("is-locked", locked);
+    card.querySelectorAll("input, select, textarea, button").forEach((el) => {
+      if (locked) {
+        el.dataset.lockDisabled = "1";
+        el.disabled = true;
+      } else if (el.dataset.lockDisabled) {
+        delete el.dataset.lockDisabled;
+        el.disabled = false;
+      }
+    });
+  });
+  $("changeOpeningFuelButton").disabled = locked;
+  banner.classList.toggle("hidden", !locked);
+  if (!locked) {
+    banner.innerHTML = "";
+    return;
+  }
+  const next = shift.next_shift_label ? ` (next: ${esc(shift.next_shift_label)})` : "";
+  banner.innerHTML = `${LOCK_ICON}<div>
+      <strong>Fuel entries are locked for this shift</strong>
+      Later shifts already exist for this vessel${next}. Recording fuel or engine use here would change their opening and closing balances.
+      ${isAdmin()
+        ? `Make the change from <button type="button" class="btn-link" onclick="openShiftInManagement(${shift.id})">Shift management</button>, which shows the effect on later shifts before saving.`
+        : "Ask an administrator to make the correction from Shift management. Attachments and shift data can still be updated."}
+    </div>`;
+}
+
+async function openShiftInManagement(shiftId) {
+  await showPage("adminShifts", { load: false });
+  await viewAdminShift(shiftId);
+}
+
 async function refreshShiftEquipment() {
   activeShift = undefined;
   resetEngineRows();
   $("shiftReport").innerHTML = "";
   $("attachmentList").innerHTML = "";
   clearShiftProductionFields();
-  $("shiftState").textContent = "Select a shift, then open or load it.";
+  renderShiftSummary(null);
 }
 async function loadShiftReport() {
   try {
@@ -720,8 +1037,7 @@ async function loadShiftReport() {
       ],
     );
 
-    $("shiftState").textContent =
-      `Shift #${activeShift.id} · ${activeShift.status} · calculated closing ${litres(b.closing_fuel)} L`;
+    renderShiftSummary(activeShift, b);
 
     const eventRows = transactions.map((t) => {
       let details = "-";
@@ -790,7 +1106,7 @@ async function changeOpeningFuel() {
       throw Error("Only a manager or administrator may edit opening fuel.");
     }
 
-    const rawOpeningFuel = prompt(
+    const rawOpeningFuel = await uiPrompt(
       "New opening fuel (L):",
       String(activeShift.opening_fuel),
     );
@@ -1311,56 +1627,90 @@ async function createTransfer() {
 }
 
 
+let transferRows = [];
+
 async function transferAction(id, action) {
   try {
+    const transfer = transferRows.find((row) => row.id === id);
+    const label = transfer
+      ? `Transfer #${id}: ${chartVesselName(transfer.from_vessel_id)} → ${chartVesselName(transfer.to_vessel_id)}, ${litres(transfer.initiated_quantity)} L sent`
+      : `Transfer #${id}`;
     let body = {};
     if (action === "receive") {
-      const qty = prompt("Received quantity (L):");
-      if (qty == null) return;
-      body = { received_quantity: n(qty) };
+      const result = await openDialog({
+        title: "Confirm fuel received",
+        message: `${label}.\nEnter the quantity the receiving vessel actually got. Any difference is recorded as transfer loss.`,
+        fields: [{
+          name: "qty", label: "Received quantity (L)", type: "number", min: 0, step: "0.001", required: true,
+          value: transfer?.initiated_quantity ?? "",
+          validate: (value) => (value < 0 ? "Quantity cannot be negative." : transfer && value > Number(transfer.initiated_quantity) ? "Received cannot be more than the quantity sent." : ""),
+        }],
+        confirmLabel: "Confirm received",
+      });
+      if (!result) return;
+      body = { received_quantity: result.qty };
     }
-    if (action === "approve" || action === "reject")
-      body = { manager_remark: prompt("Manager remark:") || "" };
+    if (action === "submit-review") {
+      if (!(await uiConfirm(`${label}.\nSend this transfer to a manager for approval?`, { title: "Submit for review", confirmLabel: "Submit" }))) return;
+    }
+    if (action === "approve" || action === "reject") {
+      const approving = action === "approve";
+      const result = await openDialog({
+        title: approving ? "Approve transfer" : "Reject transfer",
+        message: approving
+          ? `${label}.\nApproving updates the fuel balances of both vessels.`
+          : `${label}.\nRejected transfers do not change any fuel balance.`,
+        fields: [{
+          name: "remark", label: approving ? "Manager remark" : "Reason for rejection", type: "textarea",
+          required: !approving, rows: 2,
+        }],
+        confirmLabel: approving ? "Approve" : "Reject",
+        danger: !approving,
+      });
+      if (!result) return;
+      body = { manager_remark: result.remark.trim() };
+    }
     await api(`/api/transfers/${id}/${action}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
+    const done = { receive: "Receipt confirmed", "submit-review": "Submitted for review", approve: "Transfer approved", reject: "Transfer rejected" };
+    message(`${done[action] || "Updated"}: transfer #${id}.`, "success");
     await loadTransfers();
   } catch (e) {
     message(e.message, "error");
   }
 }
+
 async function loadTransfers() {
-  const rows = await api("/api/transfers");
+  transferRows = await api("/api/transfers");
   table(
     "transferList",
-    ["ID", "From", "To", "Shift date", "Initiated", "Received", "Loss", "Status", "Actions"],
-    rows.map((x) => [
-      x.id,
-      chartVesselName(x.from_vessel_id),
-      chartVesselName(x.to_vessel_id),
-      formatDateOnly(x.shift_date),
-      litres(x.initiated_quantity),
-      litres(x.received_quantity),
-      litres(x.loss_quantity),
-      esc(x.status),
-      `${
-        x.status === "INITIATED"
-          ? `<button class="btn btn-sm" onclick="transferAction(${x.id},'receive')">Receive</button>`
-          : ""
+    ["#", "From", "To", "Shift date", "Sent (L)", "Received (L)", "Loss (L)", "Status", ""],
+    transferRows.map((x) => {
+      const actions = [];
+      if (x.status === "INITIATED") {
+        actions.push(`<button class="btn btn-sm btn-primary" onclick="transferAction(${x.id},'receive')">Confirm received</button>`);
       }
-${
-  x.status === "RECEIVING_CONFIRMED"
-    ? `<button class="btn btn-sm" onclick="transferAction(${x.id},'submit-review')">Submit for Review</button>`
-    : ""
-}
-${
-  x.status === "MANAGER_REVIEW" && ["MANAGER", "ADMIN"].includes(me.role)
-    ? `<button class="btn btn-sm" onclick="transferAction(${x.id},'approve')">Approve</button>
-       <button class="btn btn-sm" onclick="transferAction(${x.id},'reject')">Reject</button>`
-    : ""
-}`,
-    ]),
+      if (x.status === "RECEIVING_CONFIRMED") {
+        actions.push(`<button class="btn btn-sm" onclick="transferAction(${x.id},'submit-review')">Submit for review</button>`);
+      }
+      if (x.status === "MANAGER_REVIEW" && isManager()) {
+        actions.push(`<button class="btn btn-sm btn-success" onclick="transferAction(${x.id},'approve')">Approve</button>`);
+        actions.push(`<button class="btn btn-sm btn-danger" onclick="transferAction(${x.id},'reject')">Reject</button>`);
+      }
+      return [
+        `<span class="mono">${x.id}</span>`,
+        esc(chartVesselName(x.from_vessel_id)),
+        esc(chartVesselName(x.to_vessel_id)),
+        formatDateOnly(x.shift_date),
+        litres(x.initiated_quantity),
+        litres(x.received_quantity),
+        litres(x.loss_quantity),
+        statusPill(x.status),
+        actions.join(" "),
+      ];
+    }),
   );
 }
 
@@ -1394,10 +1744,10 @@ async function loadTransferReport() {
 async function recordBalanceNeutralTransfer(transferId) {
   try {
     if (me?.role !== "ADMIN") throw Error("Only an administrator can record transfer transactions.");
-    const reason = prompt("Reason for adding transfer entries without changing balances:", "Transfer already reflected in both vessels' opening balances");
+    const reason = await uiPrompt("Reason for adding transfer entries without changing balances:", "Transfer already reflected in both vessels' opening balances");
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a reason.");
-    if (!confirm(`Add transfer #${transferId} to both vessels' fuel transactions for dashboard visibility?\n\nThis will not change either shift's opening or closing balance.`)) return;
+    if (!await uiConfirm(`Add transfer #${transferId} to both vessels' fuel transactions for dashboard visibility?\n\nThis will not change either shift's opening or closing balance.`)) return;
     const result = await api(`/api/transfers/admin/${transferId}/record-balance-neutral-ledger`, {
       method: "POST",
       body: JSON.stringify({ reason: reason.trim() }),
@@ -1534,8 +1884,8 @@ async function createFuelIssue() {
 
 async function reviewFuelIssue(id, decision) {
   try {
-    if (decision === "approve" && !confirm("Approve this issue? If the source shift has later shifts, their opening and closing balances will be recalculated from this issue onward. Recorded transactions will stay unchanged, and approval will be blocked if a later shift would go below zero.")) return;
-    const remark = prompt(decision === "approve" ? "Admin remark (optional):" : "Reason for rejection:");
+    if (decision === "approve" && !await uiConfirm("Approve this issue? If the source shift has later shifts, their opening and closing balances will be recalculated from this issue onward. Recorded transactions will stay unchanged, and approval will be blocked if a later shift would go below zero.")) return;
+    const remark = await uiPrompt(decision === "approve" ? "Admin remark (optional):" : "Reason for rejection:");
     if (remark === null) return;
     if (decision === "reject" && !remark.trim()) throw Error("A rejection reason is required.");
     await api(`/api/issues/${id}/${decision}`, {
@@ -4029,7 +4379,7 @@ async function saveProject(id) {
       throw Error("Project code is required.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `Save changes to project "${name}"?`,
     );
 
@@ -4077,7 +4427,7 @@ async function toggleVesselTypeActive(id, currentlyActive) {
   const note = currentlyActive
     ? "\n\nIt will no longer be offered for new vessels. Vessels already using it keep it."
     : "";
-  if (!confirm(`${action} vessel type "${type.name}"?${note}`)) return;
+  if (!await uiConfirm(`${action} vessel type "${type.name}"?${note}`)) return;
   try {
     await api(`/api/vessel-types/${id}`, {
       method: "PUT",
@@ -4102,7 +4452,7 @@ async function toggleProjectActive(id, currentlyActive) {
 
   const newStatus = !currentlyActive;
 
-  const confirmed = confirm(
+  const confirmed = await uiConfirm(
     `${newStatus ? "Activate" : "Deactivate"} project "${project.name}"?`,
   );
 
@@ -4394,7 +4744,7 @@ async function saveSite(id) {
       throw Error("Site code is required.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `Save changes to site "${name}"?`,
     );
 
@@ -4431,7 +4781,7 @@ async function toggleSiteActive(id, currentlyActive) {
 
   const newStatus = !currentlyActive;
 
-  const confirmed = confirm(
+  const confirmed = await uiConfirm(
     `${newStatus ? "Activate" : "Deactivate"} site "${site.name}"?`,
   );
 
@@ -4940,7 +5290,7 @@ async function saveVessel(id) {
       throw Error("Invalid fuel threshold.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `Save changes to vessel "${name}"?`,
     );
 
@@ -4980,7 +5330,7 @@ async function toggleVesselActive(id, currentlyActive) {
 
   const newStatus = !currentlyActive;
 
-  const confirmed = confirm(
+  const confirmed = await uiConfirm(
     `${newStatus ? "Activate" : "Deactivate"} vessel "${vessel.name}"?`,
   );
 
@@ -5295,7 +5645,7 @@ async function saveEquipment(id) {
       throw Error("Equipment code is required.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `Save changes to equipment "${name}"?`,
     );
 
@@ -5333,7 +5683,7 @@ async function toggleEquipmentActive(id, currentlyActive) {
 
   const newStatus = !currentlyActive;
 
-  const confirmed = confirm(
+  const confirmed = await uiConfirm(
     `${newStatus ? "Activate" : "Deactivate"} equipment "${equipmentItem.name}"?`,
   );
 
@@ -5461,7 +5811,7 @@ async function loadAdminShifts() {
     if (me.role !== "ADMIN") {
       throw Error("Only an administrator can manage shifts.");
     }
-    if (!confirmAdminEditorDiscard()) return;
+    if (!await confirmAdminEditorDiscard()) return;
 
     const vesselId = $("adminShiftVessel").value;
     const query = params({
@@ -5506,7 +5856,7 @@ async function viewAdminShift(shiftId, skipUnsavedPrompt = false) {
     if (me.role !== "ADMIN") {
       throw Error("Only an administrator can view shift management.");
     }
-    if (!skipUnsavedPrompt && !confirmAdminEditorDiscard()) return;
+    if (!skipUnsavedPrompt && !await confirmAdminEditorDiscard()) return;
 
     const [report, engineEvents, soundings] = await Promise.all([
       api(`/api/fuel/shift/${shiftId}/report`),
@@ -5785,7 +6135,7 @@ async function runAdminAction(key, action) {
               : actionName === "reopenAdminShift"
                 ? "reopen-shift"
                 : null;
-  if (!confirmAdminEditorDiscard(preserve)) return;
+  if (!await confirmAdminEditorDiscard(preserve)) return;
   adminActionsInFlight.add(key);
   try {
     return await action();
@@ -5802,10 +6152,10 @@ async function removeAdminShiftAttachment(linkId) {
     if (attachment.attachment_type === "SOUNDING") {
       throw Error("Manage sounding attachments through the sounding record.");
     }
-    const reason = prompt(`Reason for unlinking ${attachment.original_filename}:`);
+    const reason = await uiPrompt(`Reason for unlinking ${attachment.original_filename}:`);
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!confirm(`Unlink ${attachment.original_filename} from Shift #${attachment.shift_id}? The file will be retained.\n\nReason: ${reason.trim()}`)) return;
+    if (!await uiConfirm(`Unlink ${attachment.original_filename} from Shift #${attachment.shift_id}? The file will be retained.\n\nReason: ${reason.trim()}`)) return;
     await api(`/api/shifts/${attachment.shift_id}/attachments/${attachment.id}`, {
       method: "DELETE",
       body: JSON.stringify({ reason: reason.trim() }),
@@ -5822,7 +6172,7 @@ async function createAdminSounding() {
     if (me.role !== "ADMIN" || adminSelectedShift?.status !== "OPEN") {
       throw Error("Soundings can only be added by an administrator to an OPEN shift.");
     }
-    const attachmentText = prompt("Attachment ID for the uploaded sounding image:");
+    const attachmentText = await uiPrompt("Attachment ID for the uploaded sounding image:");
     if (attachmentText === null) return;
     const attachmentId = Number(attachmentText);
     if (!Number.isInteger(attachmentId) || attachmentId <= 0) {
@@ -5846,16 +6196,16 @@ async function correctAdminSounding(soundingId) {
     }
     const sounding = adminSoundings.find((item) => item.id === soundingId);
     if (!sounding) throw Error("Sounding not found for the selected shift.");
-    const attachmentText = prompt("Replacement sounding image attachment ID:", sounding.attachment_id);
+    const attachmentText = await uiPrompt("Replacement sounding image attachment ID:", sounding.attachment_id);
     if (attachmentText === null) return;
     const attachmentId = Number(attachmentText);
     if (!Number.isInteger(attachmentId) || attachmentId <= 0) {
       throw Error("Enter a valid attachment ID.");
     }
-    const reason = prompt("Correction reason:");
+    const reason = await uiPrompt("Correction reason:");
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!confirm(`Change sounding #${sounding.id} attachment #${sounding.attachment_id} to #${attachmentId}?\n\nReason: ${reason.trim()}`)) return;
+    if (!await uiConfirm(`Change sounding #${sounding.id} attachment #${sounding.attachment_id} to #${attachmentId}?\n\nReason: ${reason.trim()}`)) return;
     await api(`/api/soundings/admin/${adminSelectedShift.id}/${sounding.id}`, {
       method: "PUT",
       body: JSON.stringify({ attachment_id: attachmentId, reason: reason.trim() }),
@@ -5874,10 +6224,10 @@ async function deleteAdminSounding(soundingId) {
     }
     const sounding = adminSoundings.find((item) => item.id === soundingId);
     if (!sounding) throw Error("Sounding not found for the selected shift.");
-    const reason = prompt(`Correction reason for deleting sounding #${sounding.id}:`);
+    const reason = await uiPrompt(`Correction reason for deleting sounding #${sounding.id}:`);
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!confirm(`Delete sounding #${sounding.id}? The attachment file will be retained.\n\nReason: ${reason.trim()}`)) return;
+    if (!await uiConfirm(`Delete sounding #${sounding.id}? The attachment file will be retained.\n\nReason: ${reason.trim()}`)) return;
     await api(`/api/soundings/admin/${adminSelectedShift.id}/${sounding.id}`, {
       method: "DELETE",
       body: JSON.stringify({ reason: reason.trim() }),
@@ -5909,7 +6259,7 @@ function calculateAdminEngineRate() {
       : "";
 }
 
-function cancelAdminEngineEdit(force = false) {
+async function cancelAdminEngineEdit(force = false) {
   const editor = $("adminEngineEditor");
   const hasValues = [
     $("adminEngineStart").value,
@@ -5922,7 +6272,7 @@ function cancelAdminEngineEdit(force = false) {
     !force &&
     !editor.classList.contains("hidden") &&
     hasValues &&
-    !confirm("Discard unsaved engine event changes?")
+    !(await uiConfirm("You have unsaved engine event changes. Discard them?", { title: "Discard unsaved changes?", confirmLabel: "Discard", danger: true }))
   ) {
     return false;
   }
@@ -5940,7 +6290,7 @@ function cancelAdminEngineEdit(force = false) {
   return true;
 }
 
-function confirmAdminEditorDiscard(preserve = null) {
+async function confirmAdminEditorDiscard(preserve = null) {
   const shift = adminSelectedShift;
   const numberChanged = (inputId, storedValue) => {
     const value = $(inputId).value;
@@ -5964,7 +6314,7 @@ function confirmAdminEditorDiscard(preserve = null) {
   ].filter(Boolean);
   if (
     dirtyShiftEditors.length &&
-    !confirm(`Discard unsaved ${dirtyShiftEditors.join(", ")}?`)
+    !(await uiConfirm(`You have unsaved ${dirtyShiftEditors.join(", ")}. Discard these changes?`, { title: "Discard unsaved changes?", confirmLabel: "Discard", danger: true }))
   ) {
     return false;
   }
@@ -5981,7 +6331,7 @@ function confirmAdminEditorDiscard(preserve = null) {
     preserve !== "production" &&
     !productionEditor.classList.contains("hidden") &&
     productionHasValues &&
-    !confirm("Discard unsaved production record changes?")
+    !(await uiConfirm("You have unsaved production record changes. Discard them?", { title: "Discard unsaved changes?", confirmLabel: "Discard", danger: true }))
   ) {
     return false;
   }
@@ -5998,7 +6348,7 @@ function confirmAdminEditorDiscard(preserve = null) {
     preserve !== "engine" &&
     !engineEditor.classList.contains("hidden") &&
     engineHasValues &&
-    !confirm("Discard unsaved engine event changes?")
+    !(await uiConfirm("You have unsaved engine event changes. Discard them?", { title: "Discard unsaved changes?", confirmLabel: "Discard", danger: true }))
   ) {
     return false;
   }
@@ -6019,18 +6369,18 @@ function confirmAdminEditorDiscard(preserve = null) {
   return true;
 }
 
-function beginAdminEngineCreate() {
+async function beginAdminEngineCreate() {
   if (me.role !== "ADMIN" || adminSelectedShift?.status !== "OPEN") {
     message("Engine events can only be added by an administrator to an OPEN shift.", "error");
     return;
   }
-  if (!confirmAdminEditorDiscard()) return;
-  cancelAdminEngineEdit();
+  if (!await confirmAdminEditorDiscard()) return;
+  await cancelAdminEngineEdit();
   $("adminEngineEditor").classList.remove("hidden");
   $("adminEngineEquipment").value = $("adminEngineEquipment").options[0]?.value || "";
 }
 
-function beginAdminEngineEdit(eventId) {
+async function beginAdminEngineEdit(eventId) {
   if (me.role !== "ADMIN" || adminSelectedShift?.status !== "OPEN") {
     message("Engine events can only be edited by an administrator on an OPEN shift.", "error");
     return;
@@ -6040,7 +6390,7 @@ function beginAdminEngineEdit(eventId) {
     message("Engine event not found in the selected shift.", "error");
     return;
   }
-  if (!confirmAdminEditorDiscard()) return;
+  if (!await confirmAdminEditorDiscard()) return;
 
   adminEditingEngineEventId = event.id;
   $("adminEngineEquipment").value = String(event.equipment_id);
@@ -6098,7 +6448,7 @@ async function saveAdminEngineEvent() {
       const newEquipment = equipment.find(
         (item) => Number(item.id) === equipmentId,
       )?.name || `Equipment #${equipmentId}`;
-      if (!confirm(
+      if (!await uiConfirm(
         `Correct engine event #${oldEvent.id}?\n` +
         `Equipment: ${oldEquipment} → ${newEquipment}\n` +
         `Start: ${formatDateTime(oldEvent.start_time)} → ${formatDateTime(start.toISOString())}\n` +
@@ -6115,7 +6465,7 @@ async function saveAdminEngineEvent() {
       );
       successMessage = "Engine event correction saved.";
     } else {
-      if (!confirm("Add this engine event? If later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the event will be blocked if a later shift would become negative.")) return;
+      if (!await uiConfirm("Add this engine event? If later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the event will be blocked if a later shift would become negative.")) return;
       payload.shift_id = adminSelectedShift.id;
       await api(`/api/engine/shift/${adminSelectedShift.id}/events`, {
         method: "POST",
@@ -6141,10 +6491,10 @@ async function deleteAdminEngineEvent(eventId) {
     const event = adminEngineEvents.find((item) => item.id === eventId);
     if (!event) throw Error("Engine event not found in the selected shift.");
 
-    const reason = prompt(`Correction reason for deleting engine event #${event.id}:`);
+    const reason = await uiPrompt(`Correction reason for deleting engine event #${event.id}:`);
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!confirm(`Delete engine event #${event.id}?\n\nReason: ${reason.trim()}\n\nIf later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the deletion will be blocked if a later shift would become negative.`)) return;
+    if (!await uiConfirm(`Delete engine event #${event.id}?\n\nReason: ${reason.trim()}\n\nIf later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the deletion will be blocked if a later shift would become negative.`)) return;
 
     await api(`/api/engine/shift/${adminSelectedShift.id}/events/${event.id}`, {
       method: "DELETE",
@@ -6181,7 +6531,7 @@ async function saveAdminShiftOperationalData() {
       `Advancement: ${shift.advancement_m ?? "—"} → ${advancementValue ?? "—"}\n` +
       `Dredging hours: ${shift.dredging_hours ?? "—"} → ${dredgingValue ?? "—"}\n` +
       `Reason: ${reason}`;
-    if (!confirm(confirmation)) return;
+    if (!await uiConfirm(confirmation)) return;
 
     await api(`/api/fuel/admin/shift/${shift.id}/operational-data`, {
       method: "PUT",
@@ -6210,7 +6560,7 @@ async function correctAdminOpeningFuel() {
     }
     if (!reason) throw Error("Enter a correction reason.");
     const shift = adminSelectedShift;
-    if (!confirm(`Correct opening fuel for Shift #${shift.id}?\n${shift.opening_fuel} L → ${openingFuel} L\n\nOpening and closing balances for every later shift will be recalculated. Recorded transactions will remain unchanged. The correction will be rejected if any closing balance becomes negative.\n\nReason: ${reason}`)) return;
+    if (!await uiConfirm(`Correct opening fuel for Shift #${shift.id}?\n${shift.opening_fuel} L → ${openingFuel} L\n\nOpening and closing balances for every later shift will be recalculated. Recorded transactions will remain unchanged. The correction will be rejected if any closing balance becomes negative.\n\nReason: ${reason}`)) return;
     await api(`/api/fuel/admin/shift/${shift.id}/opening`, {
       method: "PATCH",
       body: JSON.stringify({ opening_fuel: openingFuel, reason }),
@@ -6230,7 +6580,7 @@ async function closeAdminShift() {
     const reason = $("adminShiftCloseReason").value.trim();
     if (!reason) throw Error("Enter a closing reason.");
     const shift = adminSelectedShift;
-    if (!confirm(`Close Shift #${shift.id} (${shift.shift_name}, ${shift.shift_date})?\n\nReason: ${reason}`)) {
+    if (!await uiConfirm(`Close Shift #${shift.id} (${shift.shift_name}, ${shift.shift_date})?\n\nReason: ${reason}`)) {
       return;
     }
     await api(`/api/fuel/admin/shift/${shift.id}/close`, {
@@ -6244,7 +6594,7 @@ async function closeAdminShift() {
   }
 }
 
-function cancelAdminProduction(force = false) {
+async function cancelAdminProduction(force = false) {
   const editor = $("adminProductionEditor");
   const hasValues = [
     $("adminProductionAs").value,
@@ -6253,7 +6603,7 @@ function cancelAdminProduction(force = false) {
     $("adminProductionRemarks").value,
     $("adminProductionReason").value,
   ].some((value) => value !== "");
-  if (!force && !editor.classList.contains("hidden") && hasValues && !confirm("Discard this production record edit?")) {
+  if (!force && !editor.classList.contains("hidden") && hasValues && !(await uiConfirm("Discard this production record edit?", { title: "Discard unsaved changes?", confirmLabel: "Discard", danger: true }))) {
     return false;
   }
   adminEditingProductionId = null;
@@ -6269,17 +6619,17 @@ function cancelAdminProduction(force = false) {
   return true;
 }
 
-function beginAdminProductionCreate() {
+async function beginAdminProductionCreate() {
   if (me.role !== "ADMIN" || !adminSelectedShift) {
     message("Select a shift before adding production.", "error");
     return;
   }
-  if (!confirmAdminEditorDiscard()) return;
+  if (!await confirmAdminEditorDiscard()) return;
   cancelAdminProduction(true);
   $("adminProductionEditor").classList.remove("hidden");
 }
 
-function beginAdminProductionEdit(productionId) {
+async function beginAdminProductionEdit(productionId) {
   if (me.role !== "ADMIN") {
     message("Only an administrator can edit production records.", "error");
     return;
@@ -6289,7 +6639,7 @@ function beginAdminProductionEdit(productionId) {
     message("Production record not found for this shift.", "error");
     return;
   }
-  if (!confirmAdminEditorDiscard()) return;
+  if (!await confirmAdminEditorDiscard()) return;
   cancelAdminProduction(true);
   adminEditingProductionId = record.id;
   $("adminProductionAs").value = record.as_per_qty;
@@ -6332,7 +6682,7 @@ async function saveAdminProduction() {
         (record) => record.id === adminEditingProductionId,
       );
       if (!oldRecord) throw Error("Production record not found for this shift.");
-      if (!confirm(
+      if (!await uiConfirm(
         `Correct production record #${oldRecord.id}?\n` +
         `As-per: ${oldRecord.as_per_qty} → ${asPer}\n` +
         `True: ${oldRecord.true_qty} → ${trueQuantity}\n` +
@@ -6372,10 +6722,10 @@ async function deleteAdminProduction(productionId) {
     if (me.role !== "ADMIN") throw Error("Only an administrator can delete production records.");
     const record = adminProductionRecords.find((item) => item.id === productionId);
     if (!record) throw Error("Production record not found for this shift.");
-    const reason = prompt(`Correction reason for deleting production record #${record.id}:`);
+    const reason = await uiPrompt(`Correction reason for deleting production record #${record.id}:`);
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!confirm(`Delete production record #${record.id} (${record.production_date})?\n\nReason: ${reason.trim()}`)) return;
+    if (!await uiConfirm(`Delete production record #${record.id} (${record.production_date})?\n\nReason: ${reason.trim()}`)) return;
     await api(`/api/production/admin/${record.id}`, {
       method: "DELETE",
       body: JSON.stringify({ reason: reason.trim() }),
@@ -6402,13 +6752,13 @@ async function correctAdminReceipt(transactionId) {
       throw Error("Only a standalone receipt for the selected shift can be corrected.");
     }
 
-    const quantityText = prompt("Corrected receipt quantity (L):", transaction.quantity);
+    const quantityText = await uiPrompt("Corrected receipt quantity (L):", transaction.quantity);
     if (quantityText === null) return;
     const quantity = Number(quantityText);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw Error("Receipt quantity must be greater than zero.");
     }
-    const sourceVesselText = prompt(
+    const sourceVesselText = await uiPrompt(
       "Source vessel ID (leave blank for a manual source):",
       transaction.source_vessel_id ?? "",
     );
@@ -6417,11 +6767,11 @@ async function correctAdminReceipt(transactionId) {
     if (sourceVesselId !== null && (!Number.isInteger(sourceVesselId) || sourceVesselId <= 0)) {
       throw Error("Source vessel ID must be a positive integer.");
     }
-    const fuelSource = prompt("Fuel source name:", transaction.fuel_source || "");
+    const fuelSource = await uiPrompt("Fuel source name:", transaction.fuel_source || "");
     if (fuelSource === null) return;
-    const remarks = prompt("Receipt remarks:", transaction.remarks || "");
+    const remarks = await uiPrompt("Receipt remarks:", transaction.remarks || "");
     if (remarks === null) return;
-    const reason = prompt("Correction reason:");
+    const reason = await uiPrompt("Correction reason:");
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
 
@@ -6432,7 +6782,7 @@ async function correctAdminReceipt(transactionId) {
       ? `Vessel #${sourceVesselId}`
       : fuelSource.trim() || "Manual source";
     if (
-      !confirm(
+      !await uiConfirm(
         `Correct receipt #${transaction.id}?\n` +
         `Quantity: ${transaction.quantity} L → ${quantity} L\n` +
         `Source: ${oldSource} → ${newSource}\n` +
@@ -6469,20 +6819,20 @@ async function correctAdminAdjustment(transactionId) {
     }
     const transaction = adminFuelTransactions.find((item) => item.id === transactionId);
     if (!transaction) throw Error("Adjustment transaction not found.");
-    const quantity = prompt("Corrected adjustment quantity:", transaction.quantity);
+    const quantity = await uiPrompt("Corrected adjustment quantity:", transaction.quantity);
     if (quantity === null) return;
     const parsedQuantity = Number(quantity);
     if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0) {
       throw Error("Quantity must be greater than zero.");
     }
-    const direction = prompt("Corrected direction (IN or OUT):", transaction.adjustment_direction || "IN");
+    const direction = await uiPrompt("Corrected direction (IN or OUT):", transaction.adjustment_direction || "IN");
     if (direction === null) return;
     const normalizedDirection = direction.trim().toUpperCase();
     if (!["IN", "OUT"].includes(normalizedDirection)) throw Error("Direction must be IN or OUT.");
-    const reason = prompt("Correction reason:");
+    const reason = await uiPrompt("Correction reason:");
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
-    if (!confirm(`Correct adjustment #${transaction.id}?\n${transaction.adjustment_direction} ${transaction.quantity} L → ${normalizedDirection} ${parsedQuantity} L\n\nReason: ${reason.trim()}\n\nIf later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the correction will be blocked if a later shift would become negative.`)) return;
+    if (!await uiConfirm(`Correct adjustment #${transaction.id}?\n${transaction.adjustment_direction} ${transaction.quantity} L → ${normalizedDirection} ${parsedQuantity} L\n\nReason: ${reason.trim()}\n\nIf later shifts exist, their opening and closing fuel will be recalculated. Recorded transactions remain unchanged; the correction will be blocked if a later shift would become negative.`)) return;
 
     await api(`/api/fuel/admin/adjustments/${transaction.id}/correct`, {
       method: "POST",
@@ -6502,21 +6852,21 @@ async function correctAdminTransfer(transferId) {
     }
     const transfer = adminTransfers.find((item) => item.id === transferId);
     if (!transfer) throw Error("Transfer not found for this shift.");
-    const initiatedText = prompt("Corrected initiated quantity (L):", transfer.initiated_quantity);
+    const initiatedText = await uiPrompt("Corrected initiated quantity (L):", transfer.initiated_quantity);
     if (initiatedText === null) return;
     const initiated = Number(initiatedText);
     if (!Number.isFinite(initiated) || initiated <= 0) throw Error("Initiated quantity must be greater than zero.");
 
     let received = null;
     if (transfer.status !== "INITIATED") {
-      const receivedText = prompt("Corrected received quantity (L):", transfer.received_quantity);
+      const receivedText = await uiPrompt("Corrected received quantity (L):", transfer.received_quantity);
       if (receivedText === null) return;
       received = Number(receivedText);
       if (!Number.isFinite(received) || received < 0) throw Error("Received quantity cannot be negative.");
     }
-    const notes = prompt("Transfer notes:", transfer.notes || "");
+    const notes = await uiPrompt("Transfer notes:", transfer.notes || "");
     if (notes === null) return;
-    const reason = prompt("Correction reason:");
+    const reason = await uiPrompt("Correction reason:");
     if (reason === null) return;
     if (!reason.trim()) throw Error("Enter a correction reason.");
     const oldQuantities = `${transfer.initiated_quantity} / ${transfer.received_quantity ?? "—"}`;
@@ -6524,7 +6874,7 @@ async function correctAdminTransfer(transferId) {
     if (oldQuantities === newQuantities && notes === (transfer.notes || "")) {
       throw Error("No transfer values changed.");
     }
-    if (!confirm(
+    if (!await uiConfirm(
       `Correct transfer #${transfer.id}?\n` +
       `Initiated / received: ${oldQuantities} → ${newQuantities}\n` +
       `Notes: ${transfer.notes || "—"} → ${notes.trim() || "—"}\n\n` +
@@ -6560,7 +6910,7 @@ async function reopenAdminShift() {
     const shift = adminSelectedShift;
     const vessel = vessels.find((item) => item.id === shift.vessel_id);
     const label = `${vessel?.name || `Vessel #${shift.vessel_id}`} · ${shift.shift_date} · ${shift.shift_name}`;
-    if (!confirm(`Reopen ${label}?\n\nReason: ${reason}`)) return;
+    if (!await uiConfirm(`Reopen ${label}?\n\nReason: ${reason}`)) return;
 
     await api(`/api/fuel/shift/${shift.id}/reopen`, {
       method: "POST",
@@ -7231,7 +7581,7 @@ async function saveNewUser() {
       throw Error("Initial password is required.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `Create user "${username}" as ${role}?`
     );
 
@@ -7446,7 +7796,7 @@ async function saveUser(id) {
       throw Error("You cannot deactivate your own account.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `Save changes to user "${username}"?`
     );
 
@@ -7496,7 +7846,7 @@ async function toggleUserActive(id, currentlyActive) {
       throw Error("You cannot deactivate your own account.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `${newStatus ? "Activate" : "Deactivate"} user "${user.username}"?`
     );
 
@@ -7537,7 +7887,7 @@ async function resetUserPassword(id) {
   try {
     const user = await api(`/api/users/${id}`);
 
-    const newPassword = prompt(
+    const newPassword = await uiPrompt(
       `Enter new password for "${user.username}":`
     );
 
@@ -7549,7 +7899,7 @@ async function resetUserPassword(id) {
       throw Error("New password is required.");
     }
 
-    const confirmed = confirm(
+    const confirmed = await uiConfirm(
       `Reset password for "${user.username}"?`
     );
 
@@ -7696,38 +8046,7 @@ $("iotStatusFilter")?.addEventListener("change", () => {
 });
 
 document.querySelectorAll(".tab-btn").forEach((b) =>
-  b.addEventListener("click", async () => {
-    if (b.dataset.page === "adminShifts" && me.role !== "ADMIN") {
-      message("Only an administrator can manage shifts.", "error");
-      return;
-    }
-
-    document
-      .querySelectorAll(".tabPage")
-      .forEach((x) => x.classList.add("hidden"));
-    $(b.dataset.page).classList.remove("hidden");
-    document
-      .querySelectorAll(".tab-btn")
-      .forEach((x) => x.classList.remove("active"));
-    b.classList.add("active");
-    try {
-      if (b.dataset.page === "transfers") {
-        await loadTransfers();
-        if (me.role === "OPERATOR") showTransferView("issues");
-      }
-      if (b.dataset.page === "production") await loadProduction();
-      if (b.dataset.page === "soundings") await loadSoundingShift();
-      if (b.dataset.page === "dashboard") await loadDashboard();
-      if (b.dataset.page === "reports") await loadShiftFuelReport();
-      if (b.dataset.page === "charts") await loadCharts();
-      if (b.dataset.page === "users" && me.role === "ADMIN") await loadUsers();
-      if (b.dataset.page === "adminShifts" && me.role === "ADMIN") await loadAdminShifts();
-      if (b.dataset.page === "audit" && me.role === "ADMIN") await loadAudit(true);
-      if (b.dataset.page === "iotInbox" && me.role === "ADMIN") await loadIotPayloads();
-    } catch (e) {
-      message(e.message, "error");
-    }
-  }),
+  b.addEventListener("click", () => showPage(b.dataset.page)),
 );
 document.querySelectorAll("[data-transfer-view]").forEach((button) =>
   button.addEventListener("click", () => showTransferView(button.dataset.transferView)),
