@@ -18,7 +18,6 @@ from backend.schemas.transfer import (
     AdminTransferCorrection,
     AdminTransferVoid,
     TransferApprove,
-    TransferCorrection,
     TransferCreate,
     TransferReject,
     TransferResponse,
@@ -457,91 +456,6 @@ def get_transfer(
         )
 
     return transfer
-
-@router.post(
-    "/{transfer_id}/correct",
-    response_model=TransferResponse,
-)
-def correct_transfer(
-    transfer_id: int,
-    data: TransferCorrection,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles(UserRole.MANAGER, UserRole.ADMIN)
-    ),
-):
-    if not data.model_fields_set:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one correction field must be provided.",
-        )
-
-    try:
-        transfer = TransferService.correct_transfer_before_approval(
-            db=db,
-            transfer_id=transfer_id,
-            corrected_by_user_id=current_user.id,
-            initiated_quantity=data.initiated_quantity,
-            received_quantity=data.received_quantity,
-            manager_remark=data.manager_remark,
-            notes=data.notes,
-        )
-
-        db.commit()
-        db.refresh(transfer)
-
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
-@router.post(
-    "/{transfer_id}/correct-approved",
-    response_model=TransferResponse,
-)
-def correct_approved_transfer(
-    transfer_id: int,
-    data: TransferCorrection,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles(UserRole.MANAGER, UserRole.ADMIN)
-    ),
-):
-    if not data.model_fields_set:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one correction field must be provided.",
-        )
-
-    try:
-        transfer = TransferService.correct_approved_transfer(
-            db=db,
-            transfer_id=transfer_id,
-            corrected_by_user_id=current_user.id,
-            initiated_quantity=data.initiated_quantity,
-            received_quantity=data.received_quantity,
-            manager_remark=data.manager_remark,
-            notes=data.notes,
-        )
-
-        db.commit()
-        db.refresh(transfer)
-
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
 
 @router.post(
     "/admin/{transfer_id}/void",

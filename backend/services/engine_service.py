@@ -435,18 +435,6 @@ class EngineService:
         )
     
     @staticmethod
-    def get_engine_event(
-        db: Session,
-        event_id: int,
-    ) -> EngineEvent:
-        event = db.get(EngineEvent, event_id)
-
-        if not event:
-            raise ValueError("Engine event not found")
-
-        return event
-
-    @staticmethod
     def get_engine_events(
         db: Session,
         shift_id: int | None = None,

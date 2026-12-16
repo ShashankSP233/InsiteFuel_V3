@@ -4575,6 +4575,22 @@ async function loadCharts() {
     }
   }
 }
+async function downloadBackup(filename) {
+  try {
+    const r = await fetch(`/api/backup/${encodeURIComponent(filename)}/download`, {
+      headers: { Authorization: `Bearer ${token()}` },
+    });
+    if (!r.ok) throw Error("Download failed. Refresh the list and try again.");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
 async function downloadExport(type) {
   try {
     const r = await fetch(`/api/export/${type}?${dashQuery()}`, {
@@ -8016,11 +8032,15 @@ async function loadUsers() {
 
     table(
       "backupsList",
-      ["Filename", "Created"],
-      backups.map((x) => [
-        esc(x.filename || x),
-        esc(x.created_at || ""),
-      ]),
+      ["Filename", "Created", ""],
+      backups.map((x) => {
+        const filename = x.filename || x;
+        return [
+          esc(filename),
+          esc(x.created_at || ""),
+          `<button class="btn btn-sm" type="button" data-filename="${esc(filename)}" onclick="downloadBackup(this.dataset.filename)">Download</button>`,
+        ];
+      }),
     );
 
   } catch (e) {

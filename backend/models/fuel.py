@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Numeric, String, Integer, true
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Numeric, String, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base

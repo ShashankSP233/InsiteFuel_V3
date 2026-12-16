@@ -9,7 +9,6 @@ from backend.models.project import Project
 from backend.models.vessel import Vessel
 from backend.models.equipment import Equipment
 from backend.models.shift import Shift
-from backend.models.transfer import TransferStatus
 
 from backend.services.user_service import create_user
 from backend.services.fuel_service import FuelService

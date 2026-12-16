@@ -189,42 +189,6 @@ def establish_initial_opening(
         )
 
 
-@router.get(
-    "/shift/balance",
-    response_model=ShiftBalanceResponse,
-)
-def get_shift_balance(
-    shift_id: int,
-    db: Session = Depends(db_session),
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        balance = FuelService.calculate_shift_balance(
-            db=db,
-            shift_id=shift_id,
-            lock=False,
-        )
-
-        shift = db.get(Shift, shift_id)
-
-        if shift is None:
-            raise ValueError("Shift not found.")
-
-        return ShiftBalanceResponse(
-            shift_id=shift.id,
-            vessel_id=shift.vessel_id,
-            shift_date=shift.shift_date,
-            shift_name=shift.shift_name,
-            **balance,
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        )
-
-
 @router.post(
     "/receipt",
     response_model=FuelTransactionResponse,
@@ -658,27 +622,6 @@ def open_shift(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
-@router.get(
-    "/shift/{shift_id}/transactions",
-    response_model=list[FuelTransactionResponse],
-)
-def get_shift_transactions(
-    shift_id: int,
-    db: Session = Depends(db_session),
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        return FuelService.get_shift_transactions(
-            db=db,
-            shift_id=shift_id,
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
 

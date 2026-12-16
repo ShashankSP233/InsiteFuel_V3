@@ -1,8 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
 
-from backend.database import get_db
 from backend.dependencies import require_roles
 from backend.models.user import User, UserRole
 from backend.services.backup_service import BackupService

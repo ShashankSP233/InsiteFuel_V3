@@ -2,11 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from backend.dependencies import db_session, get_current_user
 from backend.models.user import User
 from backend.services.auth_service import (
     create_session,
-    delete_session,
     verify_password,
 )
 from backend.services.user_service import get_user_by_username

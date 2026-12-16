@@ -4,7 +4,7 @@ and name enrichment. Runs against an in-memory SQLite database.
 """
 import re
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -15,7 +15,6 @@ from sqlalchemy.orm import sessionmaker
 
 import backend.models  # noqa: F401  (registers every table on Base.metadata)
 from backend.database import Base
-from backend.models.audit_log import AuditLog
 from backend.models.user import User
 from backend.models.vessel import Vessel
 from backend.services.audit_service import (

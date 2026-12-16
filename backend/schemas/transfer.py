@@ -68,28 +68,6 @@ class TransferResponse(BaseModel):
     voided_by_user_id: int | None = None
     void_reason: str | None = None
 
-class TransferCorrection(BaseModel):
-    initiated_quantity: Decimal | None = Field(
-        default=None,
-        gt=0,
-    )
-
-    received_quantity: Decimal | None = Field(
-        default=None,
-        ge=0,
-    )
-
-    manager_remark: str | None = Field(
-        default=None,
-        max_length=1000,
-    )
-
-    notes: str | None = Field(
-        default=None,
-        max_length=1000,
-    )
-
-
 class AdminTransferCorrection(BaseModel):
     initiated_quantity: Decimal | None = Field(default=None, gt=0)
     received_quantity: Decimal | None = Field(default=None, ge=0)

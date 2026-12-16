@@ -1,4 +1,3 @@
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -216,23 +215,3 @@ def get_engine_events(
         equipment_id=equipment_id,
     )
 
-@router.get(
-    "/event/{event_id}",
-    response_model=EngineEventResponse,
-)
-def get_engine_event(
-    event_id: int,
-    db: Session = Depends(db_session),
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        return EngineService.get_engine_event(
-            db=db,
-            event_id=event_id,
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        )
