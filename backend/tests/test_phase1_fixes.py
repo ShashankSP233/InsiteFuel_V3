@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-from backend.config import Settings
+from backend.config import legacy_setting_names_in_use, load_settings
 from backend.models.attachment import Attachment
 from backend.models.audit_log import AuditLog
 from backend.models.fuel import AdjustmentDirection
@@ -24,9 +24,14 @@ from backend.utils.time import IST
 
 
 class SettingsNamesTest(unittest.TestCase):
-    def _settings(self, env):
-        with patch.dict(os.environ, env, clear=True):
-            return Settings(_env_file=None)
+    def _settings(self, env, env_file_text=None):
+        with tempfile.TemporaryDirectory() as folder:
+            env_file = None
+            if env_file_text is not None:
+                env_file = str(Path(folder) / ".env")
+                Path(env_file).write_text(env_file_text, encoding="utf-8")
+            with patch.dict(os.environ, env, clear=True):
+                return load_settings(env_file)
 
     def test_prefixed_name_is_read(self):
         self.assertEqual(
@@ -34,12 +39,47 @@ class SettingsNamesTest(unittest.TestCase):
             "postgresql://p",
         )
 
-    def test_legacy_unprefixed_name_is_still_read(self):
-        self.assertEqual(self._settings({"DATABASE_URL": "postgresql://legacy"}).database_url, "postgresql://legacy")
+    def test_prefixed_name_in_env_file_is_read(self):
+        settings = self._settings({}, "INSITEFUEL_DATABASE_URL=postgresql://from_file\n")
+        self.assertEqual(settings.database_url, "postgresql://from_file")
 
-    def test_prefixed_name_wins_over_legacy(self):
-        settings = self._settings({"DATABASE_URL": "postgresql://legacy", "INSITEFUEL_DATABASE_URL": "postgresql://p"})
+    def test_legacy_name_in_env_file_is_still_read(self):
+        settings = self._settings({}, "DATABASE_URL=postgresql://legacy\nDEBUG=true\n")
+        self.assertEqual(settings.database_url, "postgresql://legacy")
+        self.assertTrue(settings.debug)
+
+    def test_machine_wide_database_url_never_overrides_env_file(self):
+        # The production incident: another app's DATABASE_URL in the OS
+        # environment, InsiteFuel's own URL in .env.
+        settings = self._settings(
+            {"DATABASE_URL": "postgres://other_app", "DEBUG": "true", "APP_NAME": "Other"},
+            "INSITEFUEL_DATABASE_URL=postgresql://insitefuel\n",
+        )
+        self.assertEqual(settings.database_url, "postgresql://insitefuel")
+        self.assertFalse(settings.debug)
+        self.assertEqual(settings.app_name, "InsiteFuel V3")
+
+    def test_machine_wide_legacy_names_are_ignored_entirely(self):
+        settings = self._settings({"DATABASE_URL": "postgres://other_app", "DEBUG": "true"})
+        self.assertNotIn("other_app", settings.database_url)
+        self.assertFalse(settings.debug)
+
+    def test_prefixed_name_wins_over_legacy_name_in_env_file(self):
+        settings = self._settings(
+            {"INSITEFUEL_DATABASE_URL": "postgresql://p"}, "DATABASE_URL=postgresql://legacy\n",
+        )
         self.assertEqual(settings.database_url, "postgresql://p")
+        settings = self._settings(
+            {}, "DATABASE_URL=postgresql://legacy\nINSITEFUEL_DATABASE_URL=postgresql://p\n",
+        )
+        self.assertEqual(settings.database_url, "postgresql://p")
+
+    def test_legacy_warning_names_what_is_used(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env_file = Path(folder) / ".env"
+            env_file.write_text("DATABASE_URL=postgresql://legacy\n", encoding="utf-8")
+            with patch.dict(os.environ, {"DEBUG": "true"}, clear=True):
+                self.assertEqual(legacy_setting_names_in_use(str(env_file)), ["DATABASE_URL"])
 
     def test_debug_is_off_by_default(self):
         self.assertFalse(self._settings({}).debug)
