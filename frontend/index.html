@@ -167,7 +167,7 @@
                 >
               </div>
 
-              <div>
+              <div class="dredger-field hidden">
                 <label>Advancement (m)</label>
                 <input
                   id="advancementM"
@@ -177,7 +177,7 @@
                 >
               </div>
 
-              <div>
+              <div class="dredger-field hidden">
                 <label>Dredging hours (hr)</label>
                 <input
                   id="dredgingHours"
@@ -190,8 +190,12 @@
             </div>
 
             <div class="flex mt8">
-              <button class="btn btn-primary" onclick="openShift()">
-                Open / load shift
+              <button class="btn btn-primary" onclick="startNextShift()" title="Load the vessel's open shift, or start the one after its latest closed shift">
+                Start / continue shift
+              </button>
+
+              <button class="btn" onclick="openShift()" title="Load the shift for the selected date and shift name">
+                Load selected shift
               </button>
 
               <button
@@ -202,17 +206,18 @@
               </button>
 
               <button
-                class="btn btn-ghost manager-only"
+                id="initialOpeningButton"
+                class="btn btn-ghost manager-only hidden"
                 onclick="establishInitialOpening()"
               >
                 Set initial opening
               </button>
 
               <button
-                class="btn btn-ghost"
+                class="btn btn-ghost dredger-field hidden"
                 onclick="saveShiftProductionData()"
               >
-                Save shift data
+                Save dredging data
               </button>
 
               <button
@@ -224,9 +229,11 @@
             </div>
 
             <div class="note">
-              Opening fuel is automatically carried forward from the previous
-              shift. Only a Manager or Administrator may establish the
-              first-ever Morning opening.
+              <strong>Start / continue shift</strong> opens the vessel's current
+              shift, or starts the next one with opening fuel carried forward.
+              Use <strong>Load selected shift</strong> to look at an earlier
+              shift. A vessel's very first shift is set up by a Manager or
+              Administrator.
             </div>
 
             <div id="shiftState" class="shift-summary is-empty">Select a vessel, date and shift, then open or load it.</div>

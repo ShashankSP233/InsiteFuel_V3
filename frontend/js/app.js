@@ -1,6 +1,9 @@
 "use strict";
 const $ = (id) => document.getElementById(id),
-  today = () => new Date().toISOString().slice(0, 10),
+  // Local calendar date (YYYY-MM-DD). toISOString() would give the UTC date,
+  // which is still "yesterday" in India until 05:30.
+  isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+  today = () => isoDate(new Date()),
   n = (v) => Number(v || 0),
   f = (v) =>
     v == null
@@ -492,7 +495,11 @@ async function sendApi(path, options = {}) {
     throw Error("Session expired. Please sign in again.");
   }
   const data = await r.json().catch(() => null);
-  if (!r.ok) throw Error(data?.detail || data?.message || "Request failed");
+  if (!r.ok) {
+    const error = Error(data?.detail || data?.message || "Request failed");
+    error.status = r.status;
+    throw error;
+  }
   return data;
 }
 
@@ -691,16 +698,14 @@ async function init() {
     (id) => ($(id).value = today()),
   );
   if ($("issueDate")) $("issueDate").value = today();
-  $("transferReportFrom").value = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+  $("transferReportFrom").value = isoDate(new Date(Date.now() - 29 * 864e5));
   $("transferReportTo").value = today();
-  $("issueReportFrom").value = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+  $("issueReportFrom").value = isoDate(new Date(Date.now() - 29 * 864e5));
   $("issueReportTo").value = today();
-  $("shiftFuelReportFrom").value = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+  $("shiftFuelReportFrom").value = isoDate(new Date(Date.now() - 29 * 864e5));
   $("shiftFuelReportTo").value = today();
   if ($("chartFrom")) {
-    $("chartFrom").value = new Date(Date.now() - 29 * 864e5)
-      .toISOString()
-      .slice(0, 10);
+    $("chartFrom").value = isoDate(new Date(Date.now() - 29 * 864e5));
   }
 
   if ($("chartTo")) {
@@ -711,11 +716,10 @@ async function init() {
     renderChartVessels();
   }
 
-  $("dashFrom").value = new Date(Date.now() - 29 * 864e5)
-    .toISOString()
-    .slice(0, 10);
+  $("dashFrom").value = isoDate(new Date(Date.now() - 29 * 864e5));
 
   await refreshShiftEquipment();
+  updateShiftFormForVessel();
   await refreshTransferShifts();
 }
 
@@ -952,10 +956,12 @@ async function updateVesselThreshold() {
   }
 }
 
+// Loads the shift for the selected vessel, date and shift name. If it does
+// not exist yet, asks before creating it (opening fuel is carried forward).
 async function openShift() {
   try {
     if (!$("shiftVessel").value) {
-      throw Error("Select a vessel before opening or loading a shift.");
+      throw Error("Select a vessel before loading a shift.");
     }
     const body = {
       vessel_id: n($("shiftVessel").value),
@@ -966,22 +972,103 @@ async function openShift() {
     try {
       s = await api(`/api/fuel/shift?${params(body)}`);
     } catch (e) {
-      s = await api("/api/fuel/shift/open", {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      if (e.status !== 404) throw e;
+      const label = `${vesselNameById(body.vessel_id)} · ${formatDateOnly(body.shift_date)} · ${statusLabel(body.shift_name)}`;
+      const create = await uiConfirm(
+        `${label} has not been started.\nStart it now? Its opening fuel is carried forward from the previous shift.`,
+        { title: "Start this shift?", confirmLabel: "Start shift" },
+      );
+      if (!create) return;
+      s = await api("/api/fuel/shift/open", { method: "POST", body: JSON.stringify(body) });
+      message(`Started ${label}.`, "success");
     }
-    activeShift = s;
-    setEngineRowsShiftDate(s.shift_date);
-    $("openingFuel").value = s.opening_fuel;
-    populateShiftProductionFields();
-    updateOpeningFuelPermission();
-    renderShiftSummary(s);
-
-    await loadShiftReport();
-    await loadShiftAttachments();
+    await showLoadedShift(s);
   } catch (e) {
     message(e.message, "error");
+  }
+}
+
+async function showLoadedShift(s) {
+  activeShift = s;
+  $("shiftVessel").value = String(s.vessel_id);
+  $("shiftDate").value = String(s.shift_date).slice(0, 10);
+  $("shiftName").value = s.shift_name;
+  setEngineRowsShiftDate(s.shift_date);
+  $("openingFuel").value = s.opening_fuel;
+  populateShiftProductionFields();
+  updateOpeningFuelPermission();
+  updateShiftFormForVessel();
+  renderShiftSummary(s);
+
+  await loadShiftReport();
+  await loadShiftAttachments();
+}
+
+// The shift that follows ``latest`` in the chain MORNING -> EVENING -> next day.
+function followingShift(latest) {
+  if (latest.shift_name === "EVENING") {
+    const next = new Date(`${String(latest.shift_date).slice(0, 10)}T00:00:00`);
+    next.setDate(next.getDate() + 1);
+    return { shift_date: isoDate(next), shift_name: "MORNING" };
+  }
+  return { shift_date: String(latest.shift_date).slice(0, 10), shift_name: "EVENING" };
+}
+
+// Opens the vessel's open shift, or starts the one after its latest closed
+// shift. This is the normal way to begin work, so nobody has to work out the
+// next date and shift name by hand.
+async function startNextShift() {
+  try {
+    const vesselId = n($("shiftVessel").value);
+    if (!vesselId) throw Error("Select a vessel first.");
+    const rows = await api("/api/fuel/latest-shifts");
+    const latest = rows.find((row) => Number(row.vessel_id) === vesselId);
+    if (!latest?.shift_id) {
+      updateShiftFormForVessel(rows);
+      throw Error(
+        isManager()
+          ? "This vessel has no shifts yet. Use “Set initial opening” to create its first shift."
+          : "This vessel has no shifts yet. Ask a Manager or Administrator to set its initial opening fuel.",
+      );
+    }
+    if (latest.shift_status === "OPEN") {
+      await showLoadedShift(await api(`/api/fuel/shift?${params({ vessel_id: vesselId, shift_date: latest.shift_date, shift_name: latest.shift_name })}`));
+      return;
+    }
+    const next = followingShift(latest);
+    if (next.shift_date > today()) {
+      throw Error(`The next shift (${statusLabel(next.shift_name)}, ${formatDateOnly(next.shift_date)}) is in the future. The latest shift is closed.`);
+    }
+    const label = `${vesselNameById(vesselId)} · ${formatDateOnly(next.shift_date)} · ${statusLabel(next.shift_name)}`;
+    if (!(await uiConfirm(`Start ${label}?\nOpening fuel is carried forward from the previous shift.`, { title: "Start next shift", confirmLabel: "Start shift" }))) return;
+    const s = await api("/api/fuel/shift/open", {
+      method: "POST",
+      body: JSON.stringify({ vessel_id: vesselId, ...next }),
+    });
+    message(`Started ${label}.`, "success");
+    await showLoadedShift(s);
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+// Dredger-only fields, and "Set initial opening" only for a vessel with no
+// shifts yet. ``latestRows`` (from /latest-shifts) is optional.
+async function updateShiftFormForVessel(latestRows = null) {
+  const vessel = vessels.find((v) => Number(v.id) === n($("shiftVessel").value));
+  const isDredger = vessel?.vessel_type === "Dredger";
+  document.querySelectorAll("#shift .dredger-field").forEach((el) => el.classList.toggle("hidden", !isDredger));
+  const button = $("initialOpeningButton");
+  if (!vessel) {
+    button.classList.add("hidden");
+    return;
+  }
+  try {
+    const rows = latestRows || await api("/api/fuel/latest-shifts");
+    const row = rows.find((item) => Number(item.vessel_id) === Number(vessel.id));
+    button.classList.toggle("hidden", Boolean(row?.shift_id));
+  } catch (_) {
+    button.classList.add("hidden");
   }
 }
 
@@ -8360,6 +8447,7 @@ $('issueDate').addEventListener("change", refreshIssueShift);
 $('issueShift').addEventListener("change", refreshIssueShift);
 $('changeOpeningFuelButton').addEventListener('click', changeOpeningFuel);
 $("shiftVessel").addEventListener("change", refreshShiftEquipment);
+$("shiftVessel").addEventListener("change", () => updateShiftFormForVessel());
 $("transferFrom").addEventListener("change", refreshTransferShifts);
 $("transferTo").addEventListener("change", refreshTransferShifts);
 $("transferDate").addEventListener("change", refreshTransferShifts);

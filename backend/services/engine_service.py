@@ -32,6 +32,31 @@ class EngineService:
         return hours.quantize(Decimal("0.001"))
 
     @staticmethod
+    def ensure_no_overlap(
+        db: Session,
+        *,
+        equipment_id: int,
+        start_time: datetime,
+        stop_time: datetime,
+        exclude_event_id: int | None = None,
+    ) -> None:
+        """One engine cannot run twice at the same time: that fuel would be counted twice."""
+        query = select(EngineEvent).where(
+            EngineEvent.equipment_id == equipment_id,
+            EngineEvent.start_time < stop_time,
+            EngineEvent.stop_time > start_time,
+        )
+        if exclude_event_id is not None:
+            query = query.where(EngineEvent.id != exclude_event_id)
+        clash = db.scalar(query.order_by(EngineEvent.start_time).limit(1))
+        if clash is not None:
+            raise ValueError(
+                f"This engine already has a run from {clash.start_time:%d %b %H:%M} "
+                f"to {clash.stop_time:%d %b %H:%M} (event #{clash.id}) that overlaps "
+                "these times. Adjust the times or correct the existing run."
+            )
+
+    @staticmethod
     def create_engine_event(
         db: Session,
         equipment_id: int,
@@ -82,6 +107,9 @@ class EngineService:
         hours_run = EngineService.calculate_hours_run(
             start_time,
             stop_time,
+        )
+        EngineService.ensure_no_overlap(
+            db, equipment_id=equipment_id, start_time=start_time, stop_time=stop_time,
         )
 
         if consumption is not None:
@@ -255,6 +283,10 @@ class EngineService:
             )
 
         hours_run = EngineService.calculate_hours_run(start_time, stop_time)
+        EngineService.ensure_no_overlap(
+            db, equipment_id=equipment.id, start_time=start_time, stop_time=stop_time,
+            exclude_event_id=event.id,
+        )
         if consumption is None:
             consumption = (hours_run * lph_rate).quantize(Decimal("0.001"))
         else:

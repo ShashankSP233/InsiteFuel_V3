@@ -2,7 +2,7 @@ from datetime import date
 from backend.models.shift import Shift
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.dependencies import db_session, get_current_user, require_roles
@@ -69,19 +69,30 @@ def list_latest_vessel_shifts(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """List accessible vessels and each vessel's latest shift, if any."""
-    accessible_vessels = db.scalars(
-        select(Vessel).order_by(Vessel.name.asc())
-    ).all()
-    shift_rows = db.execute(
-        select(Shift, Vessel.name)
-        .join(Vessel, Vessel.id == Shift.vessel_id)
-        .order_by(Vessel.id.asc(), Shift.shift_date.desc(), Shift.id.desc())
-    ).all()
+    """List accessible vessels and each vessel's latest shift, if any.
 
-    latest_by_vessel: dict[int, Shift] = {}
-    for shift, _ in shift_rows:
-        latest_by_vessel.setdefault(shift.vessel_id, shift)
+    "Latest" follows the shift chain: a date's EVENING comes after its MORNING.
+    """
+    ranked = (
+        select(
+            Shift.id.label("shift_id"),
+            func.row_number().over(
+                partition_by=Shift.vessel_id,
+                order_by=(
+                    Shift.shift_date.desc(),
+                    FuelService.shift_rank_expression().desc(),
+                    Shift.id.desc(),
+                ),
+            ).label("row_num"),
+        )
+    ).subquery()
+    latest_by_vessel = {
+        shift.vessel_id: shift
+        for shift in db.scalars(
+            select(Shift).join(ranked, ranked.c.shift_id == Shift.id).where(ranked.c.row_num == 1)
+        ).all()
+    }
+    accessible_vessels = db.scalars(select(Vessel).order_by(Vessel.name.asc())).all()
 
     return [
         {

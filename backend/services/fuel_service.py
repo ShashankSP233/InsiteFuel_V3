@@ -176,6 +176,21 @@ class FuelService:
         )
 
     @staticmethod
+    def ensure_not_future(shift_date: date) -> None:
+        """Shifts cannot be created for a date after today (IST)."""
+        today = now_ist().date()
+        if shift_date > today:
+            raise ValueError(
+                f"Cannot create a shift for {shift_date.isoformat()}: "
+                f"that is after today ({today.isoformat()})."
+            )
+
+    @staticmethod
+    def shift_rank_expression():
+        """SQL ordering for shift names: MORNING (0) before EVENING (1)."""
+        return case((Shift.shift_name == "EVENING", 1), else_=0)
+
+    @staticmethod
     def get_or_create_shift(
         db: Session,
         vessel_id: int,
@@ -223,6 +238,8 @@ class FuelService:
         )
         if shift:
             return shift
+
+        FuelService.ensure_not_future(shift_date)
 
         # ---------------------------------------------------------
         # 2. Shifts that come before the new one in the chain
@@ -338,6 +355,7 @@ class FuelService:
 
         if opening_fuel < 0:
             raise ValueError("Opening fuel cannot be negative.")
+        FuelService.ensure_not_future(shift_date)
 
         FuelService.lock_vessels(db, [vessel_id])
 
