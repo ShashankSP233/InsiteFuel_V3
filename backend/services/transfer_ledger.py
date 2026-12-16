@@ -13,6 +13,9 @@ the rows per (shift, transfer). Display figures should use these net lines;
 balance calculations keep using the raw rows.
 
 Ledger conventions (see TransferService):
+- Rows written since the ledger-links migration carry ``transfer_id``
+  directly; that is used first. Older rows have NULL there and are traced
+  through the conventions below, which new rows still follow too.
 - TRANSFER, BALANCE_NEUTRAL_TRANSFER, TRANSFER_VOID_REVERSAL:
   reference_id is the transfer id.
 - TRANSFER_CORRECTION: remarks start with "Corrected transfer #<id>:";
@@ -29,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models.fuel import FuelTransaction, FuelTransactionType
+from backend.services.ledger import signed_quantity
 
 TRANSFER_TYPES = {FuelTransactionType.TRANSFER_IN.value, FuelTransactionType.TRANSFER_OUT.value}
 DIRECT_REFERENCE_TYPES = {"TRANSFER", "BALANCE_NEUTRAL_TRANSFER", "TRANSFER_VOID_REVERSAL"}
@@ -54,6 +58,8 @@ def _kind(transaction) -> str:
 
 def _own_transfer_id(row) -> int | None:
     """Transfer id readable from the row itself, without following links."""
+    if getattr(row, "transfer_id", None) is not None:
+        return row.transfer_id
     if row.reference_type in DIRECT_REFERENCE_TYPES:
         return row.reference_id
     if row.reference_type == "TRANSFER_CORRECTION" and row.remarks:
@@ -127,14 +133,17 @@ def net_transfer_lines(db: Session, transactions) -> dict[int, list[TransferLine
     lines: dict[int, list[TransferLine]] = defaultdict(list)
 
     for row in sorted(rows, key=lambda r: r.id):
-        quantity = Decimal(str(row.quantity))
+        quantity = signed_quantity(row)
         affects = row.affects_balance is not False
         transfer_id = transfer_ids.get(row.id)
         if transfer_id is None:
+            incoming = _kind(row) == FuelTransactionType.TRANSFER_IN.value
+            if quantity < 0:  # a reversal moves fuel the other way
+                incoming, quantity = not incoming, -quantity
             lines[row.shift_id].append(TransferLine(
                 shift_id=row.shift_id,
                 transfer_id=None,
-                direction="IN" if _kind(row) == FuelTransactionType.TRANSFER_IN.value else "OUT",
+                direction="IN" if incoming else "OUT",
                 quantity=quantity,
                 affects_balance=affects,
                 source_vessel_id=row.source_vessel_id,

@@ -1,4 +1,3 @@
-from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -9,9 +8,9 @@ from backend.models.shift import Shift
 from backend.models.transfer import FuelTransfer, TransferStatus
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
+from backend.services.ledger import signed_quantity
 from backend.services.audit_service import AuditService
 from backend.utils.time import now_ist
-from backend.models.transfer_attachment import TransferAttachment
 
 
 
@@ -88,6 +87,7 @@ class TransferService:
                 quantity=transfer.initiated_quantity,
                 reference_type="BALANCE_NEUTRAL_TRANSFER",
                 reference_id=transfer.id,
+                transfer_id=transfer.id,
                 transaction_date=transfer.transfer_date,
                 remarks=f"Transfer #{transfer.id} out; already reflected in opening balance.",
                 created_by_user_id=recorded_by_user_id,
@@ -101,6 +101,7 @@ class TransferService:
                 quantity=transfer.received_quantity,
                 reference_type="BALANCE_NEUTRAL_TRANSFER",
                 reference_id=transfer.id,
+                transfer_id=transfer.id,
                 transaction_date=transfer.transfer_date,
                 remarks=f"Transfer #{transfer.id} in; already reflected in opening balance.",
                 created_by_user_id=recorded_by_user_id,
@@ -785,6 +786,13 @@ class TransferService:
                 )
             ).all()
         }
+        # Rows written since the ledger-links migration name the transfer.
+        linked.update({
+            row.id: row
+            for row in db.scalars(
+                select(FuelTransaction).where(FuelTransaction.transfer_id == transfer.id)
+            ).all()
+        })
         # correct_approved_transfer references the transfer id (not a ledger
         # row) when it adds a TRANSFER_IN where none existed before.
         linked.update({
@@ -817,7 +825,7 @@ class TransferService:
             if row.affects_balance is False:
                 continue
             sign = 1 if row.transaction_type == FuelTransactionType.TRANSFER_IN.value else -1
-            net_by_shift[row.shift_id] = net_by_shift.get(row.shift_id, Decimal("0")) + sign * Decimal(str(row.quantity))
+            net_by_shift[row.shift_id] = net_by_shift.get(row.shift_id, Decimal("0")) + sign * signed_quantity(row)
             vessel_by_shift[row.shift_id] = row.vessel_id
 
         reversals: list[FuelTransaction] = []
@@ -837,6 +845,7 @@ class TransferService:
                 quantity=abs(net),
                 reference_type="TRANSFER_VOID_REVERSAL",
                 reference_id=transfer.id,
+                transfer_id=transfer.id,
                 remarks=(
                     f"Transfer #{transfer.id} voided: {abs(net)} L "
                     f"{'returned' if returning else 'removed'}"
@@ -1121,6 +1130,7 @@ class TransferService:
             transaction_type=FuelTransactionType.TRANSFER_IN.value,
             quantity=old_source_quantity,
             reference_type="TRANSFER_CORRECTION_REVERSAL",
+            transfer_id=transfer.id,
             reference_id=old_source_transaction.id,
             remarks=(
                 f"Reversal of transfer correction ledger entry "
@@ -1142,6 +1152,7 @@ class TransferService:
             transaction_type=FuelTransactionType.TRANSFER_OUT.value,
             quantity=new_initiated,
             reference_type="TRANSFER_CORRECTION",
+            transfer_id=transfer.id,
             reference_id=old_source_transaction.id,
             remarks=(
                 f"Corrected transfer #{transfer.id}: "
@@ -1164,6 +1175,7 @@ class TransferService:
                 transaction_type=FuelTransactionType.TRANSFER_OUT.value,
                 quantity=old_destination_quantity,
                 reference_type="TRANSFER_CORRECTION_REVERSAL",
+                transfer_id=transfer.id,
                 reference_id=old_destination_transaction.id,
                 remarks=(
                     f"Reversal of transfer correction ledger entry "
@@ -1186,6 +1198,7 @@ class TransferService:
                 transaction_type=FuelTransactionType.TRANSFER_IN.value,
                 quantity=new_received,
                 reference_type="TRANSFER_CORRECTION",
+                transfer_id=transfer.id,
                 reference_id=(
                     old_destination_transaction.id
                     if old_destination_transaction is not None

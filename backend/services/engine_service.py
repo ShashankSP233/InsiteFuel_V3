@@ -8,6 +8,7 @@ from backend.models.engine import EngineEvent
 from backend.models.equipment import Equipment
 from backend.models.fuel import FuelTransaction, FuelTransactionType
 from backend.models.shift import Shift
+from backend.services import ledger
 from backend.services.fuel_service import FuelService
 from backend.services.audit_service import AuditService
 
@@ -198,7 +199,12 @@ class EngineService:
         db: Session,
         event: EngineEvent,
     ) -> FuelTransaction:
-        transactions = list(
+        """The event's ledger row currently in effect.
+
+        Earlier rows of a corrected event stay in the ledger, each cancelled
+        by a reversal row; exactly one row must remain in effect.
+        """
+        transactions = ledger.current_rows(
             db.scalars(
                 select(FuelTransaction).where(
                     FuelTransaction.reference_type == "ENGINE_EVENT",
@@ -315,7 +321,25 @@ class EngineService:
         event.consumption = consumption
         event.lph_rate = lph_rate
         event.remarks = remarks
-        transaction.quantity = consumption
+        # Append-only ledger: a new consumption cancels the current row with a
+        # reversal and records the corrected consumption.
+        if changed_fuel:
+            db.add(ledger.reversal_of(
+                transaction,
+                created_by_user_id=corrected_by_user_id,
+                remarks=f"Reversal of engine event #{event.id} consumption: {reason}",
+            ))
+            transaction = FuelTransaction(
+                shift_id=transaction.shift_id,
+                vessel_id=transaction.vessel_id,
+                transaction_type=FuelTransactionType.ENGINE_CONSUMPTION.value,
+                quantity=consumption,
+                reference_type="ENGINE_EVENT",
+                reference_id=event.id,
+                remarks=f"Engine event #{event.id} (corrected)",
+                created_by_user_id=corrected_by_user_id,
+            )
+            db.add(transaction)
 
         db.flush()
         FuelService.recalculate_shift(db, shift_id)
@@ -339,7 +363,11 @@ class EngineService:
                 },
             },
             reason=reason,
-            details="Engine event and its linked fuel transaction were corrected.",
+            details=(
+                "Engine event corrected; its fuel entry was reversed and re-recorded."
+                if changed_fuel
+                else "Engine event corrected; fuel consumption unchanged."
+            ),
         )
         return event
 
@@ -378,9 +406,16 @@ class EngineService:
         }
         event_id = event.id
 
-        db.delete(transaction)
+        # The fuel entry stays in the ledger, cancelled by a reversal row.
+        reversal = ledger.reversal_of(
+            transaction,
+            created_by_user_id=deleted_by_user_id,
+            remarks=f"Reversal of deleted engine event #{event_id}: {reason}",
+        )
+        db.add(reversal)
         db.delete(event)
         db.flush()
+        old_values["fuel_transaction"]["reversal_transaction_id"] = reversal.id
         FuelService.recalculate_shift(db, shift_id)
         if has_later_shift:
             FuelService.reconcile_downstream_shifts(
@@ -396,7 +431,7 @@ class EngineService:
             old_values=old_values,
             new_values=None,
             reason=reason,
-            details="Engine event and its linked fuel transaction were deleted.",
+            details="Engine event deleted; its fuel entry was reversed.",
         )
     
     @staticmethod

@@ -11,9 +11,9 @@ from backend.models.fuel import FuelTransaction, FuelTransactionType
 from backend.models.production import ProductionRecord
 from backend.models.shift import Shift
 from backend.models.transfer import FuelTransfer
-from backend.services.transfer_ledger import net_transfer_lines
 from backend.models.vessel import Vessel
-from backend.services.fuel_service import FuelService
+from backend.services import ledger
+from backend.services.transfer_ledger import net_transfer_lines
 
 
 ZERO = Decimal("0")
@@ -127,9 +127,10 @@ class ShiftFuelReportService:
             ).all()
         } if transfer_vessel_ids else {}
 
+        totals_by_shift = ledger.summarize(db, transactions)
         report_rows: list[dict] = []
         for shift, vessel_name in shift_rows:
-            balance = FuelService.calculate_shift_balance(db, shift.id, lock=False)
+            balance = totals_by_shift.get(shift.id, ledger.ShiftTotals()).as_balance(shift.opening_fuel)
             engine_groups: dict[str, list[EngineEvent]] = {
                 "ME": [],
                 "AUX": [],
@@ -150,7 +151,9 @@ class ShiftFuelReportService:
             outgoing_vessels: list[str] = []
             incoming_vessels: list[str] = []
 
-            for transaction in transactions_by_shift[shift.id]:
+            # Rows in effect only: a corrected receipt is listed once, at its
+            # corrected quantity, not as original + reversal + correction.
+            for transaction in ledger.current_rows(transactions_by_shift[shift.id]):
                 if transaction.transaction_type == FuelTransactionType.RECEIPT.value:
                     receipts.append(transaction)
                     if transaction.remarks:

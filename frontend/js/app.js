@@ -1318,6 +1318,7 @@ async function loadShiftReport() {
 
     renderShiftSummary(activeShift, b);
 
+    const reversedIds = reversedLedgerIds(transactions);
     const eventRows = transactions.map((t) => {
       let details = "-";
 
@@ -1354,6 +1355,9 @@ async function loadShiftReport() {
         BALANCE_NEUTRAL_TRANSFER: "Report only · balance unchanged",
       }[t.reference_type];
       if (ledgerNote) details = `${details} · ${ledgerNote}`;
+      const ledgerState = ledgerRowNote(t, reversedIds);
+      if (ledgerState) details = `${details} · ${ledgerState}`;
+      const inEffect = isLedgerRowInEffect(t, reversedIds);
       const type = TX_TYPE_LABELS[t.transaction_type] || humanizeKey(t.transaction_type);
       const isEngineEvent = t.transaction_type === "ENGINE_CONSUMPTION" && t.reference_type === "ENGINE_EVENT";
       const operatorRemark = isEngineEvent
@@ -1361,7 +1365,9 @@ async function loadShiftReport() {
         : t.remarks;
 
       const actions = [];
-      if (isEngineEvent && canCorrectOwnEntry(engineEventById.get(Number(t.reference_id))?.created_by_user_id)) {
+      if (!inEffect) {
+        // Reversed rows and reversals are history; only the row in effect is corrected.
+      } else if (isEngineEvent && canCorrectOwnEntry(engineEventById.get(Number(t.reference_id))?.created_by_user_id)) {
         actions.push(`<button class="btn btn-sm" type="button" onclick="editOwnEngineEvent(${Number(t.reference_id)})">Edit</button>`);
         actions.push(`<button class="btn btn-sm btn-danger" type="button" onclick="deleteOwnEngineEvent(${Number(t.reference_id)})">Delete</button>`);
       } else if (t.transaction_type === "RECEIPT" && !t.reference_type && canCorrectOwnEntry(t.created_by_user_id)) {
@@ -1372,7 +1378,7 @@ async function loadShiftReport() {
         formatDateTime(t.transaction_date),
         type,
         details,
-        `${litres(t.quantity)} L`,
+        ledgerQuantity(t),
         esc(operatorRemark || "-"),
         actions.join(" "),
       ];
@@ -1393,6 +1399,30 @@ async function loadShiftReport() {
 // administrator in Shift management. The server enforces the same rule.
 // ------------------------------------------------------------
 let shiftEntryCache = { transactions: [], engineEventById: new Map() };
+
+// The ledger is append-only: a corrected or deleted entry stays, cancelled by
+// a reversal row that points at it (reverses_transaction_id).
+function reversedLedgerIds(transactions) {
+  return new Set(
+    (transactions || [])
+      .filter((row) => row.reverses_transaction_id != null)
+      .map((row) => Number(row.reverses_transaction_id)),
+  );
+}
+
+function isLedgerRowInEffect(row, reversedIds) {
+  return row.reverses_transaction_id == null && !reversedIds.has(Number(row.id));
+}
+
+function ledgerRowNote(row, reversedIds) {
+  if (row.reverses_transaction_id != null) return `Reversal of entry #${Number(row.reverses_transaction_id)}`;
+  if (reversedIds.has(Number(row.id))) return `Entry #${Number(row.id)} · corrected, no longer counted`;
+  return "";
+}
+
+function ledgerQuantity(row) {
+  return row.reverses_transaction_id != null ? `−${litres(row.quantity)} L` : `${litres(row.quantity)} L`;
+}
 
 function canCorrectOwnEntry(createdByUserId) {
   return Boolean(
@@ -6350,6 +6380,7 @@ async function viewAdminShift(shiftId, skipUnsavedPrompt = false) {
     $("adminShiftDataReason").value = "";
     $("adminShiftCloseReason").value = "";
 
+    const adminReversedIds = reversedLedgerIds(report.transactions);
     table(
       "adminShiftTransactions",
       ["Date", "Type", "Direction", "Quantity", "Balance effect", "Source / Reference", "Remarks", ""],
@@ -6357,8 +6388,10 @@ async function viewAdminShift(shiftId, skipUnsavedPrompt = false) {
         esc(formatDateTime(transaction.transaction_date)),
         esc(String(transaction.transaction_type).replaceAll("_", " ")),
         esc(transaction.adjustment_direction || "-"),
-        `${litres(transaction.quantity)} L`,
-        transaction.affects_balance === false ? "Recorded only" : "Applied",
+        ledgerQuantity(transaction),
+        transaction.affects_balance === false
+          ? "Recorded only"
+          : esc(ledgerRowNote(transaction, adminReversedIds) || "Applied"),
         esc(
           transaction.fuel_source ||
           (transaction.source_vessel_id
@@ -6369,6 +6402,7 @@ async function viewAdminShift(shiftId, skipUnsavedPrompt = false) {
         ),
         esc(transaction.remarks || "-"),
         shift.status === "OPEN" &&
+          isLedgerRowInEffect(transaction, adminReversedIds) &&
           transaction.transaction_type === "RECEIPT" &&
           !transaction.reference_type &&
           !transaction.reference_id
@@ -7191,7 +7225,8 @@ async function correctAdminReceipt(transactionId) {
       !transaction ||
       transaction.transaction_type !== "RECEIPT" ||
       transaction.reference_type != null ||
-      transaction.reference_id != null
+      transaction.reference_id != null ||
+      !isLedgerRowInEffect(transaction, reversedLedgerIds(adminFuelTransactions))
     ) {
       throw Error("Only a standalone receipt for the selected shift can be corrected.");
     }

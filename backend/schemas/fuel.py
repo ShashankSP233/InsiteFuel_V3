@@ -46,6 +46,9 @@ class FuelTransactionResponse(BaseModel):
     adjustment_direction: str | None
     reference_type: str | None
     reference_id: int | None
+    transfer_id: int | None = None
+    # Set on a reversal row: the row it cancels.
+    reverses_transaction_id: int | None = None
     transaction_date: datetime
     remarks: str | None
     created_by_user_id: int

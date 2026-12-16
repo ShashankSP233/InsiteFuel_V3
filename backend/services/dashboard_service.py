@@ -6,12 +6,10 @@ from sqlalchemy.orm import Session
 
 from backend.models.engine import EngineEvent
 from backend.models.equipment import Equipment
-from backend.models.fuel import AdjustmentDirection, FuelTransaction, FuelTransactionType
 from backend.models.shift import Shift
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
-from backend.services.ledger import effective_adjustment_totals
-from backend.services.transfer_ledger import net_transfer_totals
+from backend.services import ledger
 from backend.models.production import ProductionRecord
 from backend.models.project import Project
 from backend.services.sounding_service import SoundingService
@@ -25,88 +23,8 @@ class DashboardService:
 
     @staticmethod
     def _get_shift_balances(db: Session, shifts: list[Shift]) -> dict[int, dict[str, Decimal]]:
-        """Calculate ledger balances with one transaction query for many shifts."""
-        fields = (
-            "received_fuel", "transfer_in", "engine_consumption", "transfer_out",
-            "issue_out", "adjustment_in", "adjustment_out", "balance_transfer_in", "balance_transfer_out",
-        )
-        balances: dict[int, dict[str, Decimal]] = {
-            shift.id: {**{field: ZERO for field in fields}, "opening_fuel": Decimal(str(shift.opening_fuel))}
-            for shift in shifts
-        }
-        if not balances:
-            return balances
-
-        shift_ids = list(balances)
-        for start in range(0, len(shift_ids), 500):
-            transactions = db.scalars(
-                select(FuelTransaction).where(
-                    FuelTransaction.shift_id.in_(shift_ids[start : start + 500])
-                )
-            ).all()
-            for transaction in transactions:
-                balance = balances[transaction.shift_id]
-                kind = transaction.transaction_type.value if hasattr(transaction.transaction_type, "value") else transaction.transaction_type
-                quantity = Decimal(str(transaction.quantity))
-                if kind == FuelTransactionType.RECEIPT.value:
-                    balance["received_fuel"] += quantity
-                elif kind == FuelTransactionType.TRANSFER_IN.value:
-                    balance["transfer_in"] += quantity
-                    if transaction.affects_balance:
-                        balance["balance_transfer_in"] += quantity
-                elif kind == FuelTransactionType.TRANSFER_OUT.value:
-                    balance["transfer_out"] += quantity
-                    if transaction.affects_balance:
-                        balance["balance_transfer_out"] += quantity
-                elif kind == FuelTransactionType.ENGINE_CONSUMPTION.value:
-                    balance["engine_consumption"] += quantity
-                elif kind == FuelTransactionType.ISSUE_OUT.value:
-                    balance["issue_out"] += quantity
-                elif kind == FuelTransactionType.ADJUSTMENT.value:
-                    direction = transaction.adjustment_direction.value if hasattr(transaction.adjustment_direction, "value") else transaction.adjustment_direction
-                    if direction == AdjustmentDirection.IN.value:
-                        balance["adjustment_in"] += quantity
-                    elif direction == AdjustmentDirection.OUT.value:
-                        balance["adjustment_out"] += quantity
-                    else:
-                        raise ValueError("ADJUSTMENT transaction has no valid direction.")
-                else:
-                    raise ValueError(f"Unknown fuel transaction type: {kind}")
-
-            # Net each transfer's rows so corrected or voided transfers aren't
-            # counted twice in the displayed transfer totals.
-            transfer_shift_ids = {
-                transaction.shift_id
-                for transaction in transactions
-                if (transaction.transaction_type.value if hasattr(transaction.transaction_type, "value") else transaction.transaction_type)
-                in (FuelTransactionType.TRANSFER_IN.value, FuelTransactionType.TRANSFER_OUT.value)
-            }
-            if transfer_shift_ids:
-                net_totals = net_transfer_totals(db, transactions)
-                for shift_id in transfer_shift_ids:
-                    transfer_in, transfer_out = net_totals.get(shift_id, (ZERO, ZERO))
-                    balances[shift_id]["transfer_in"] = transfer_in
-                    balances[shift_id]["transfer_out"] = transfer_out
-
-            # Show each adjustment's effective value, not its correction rows.
-            display_adjustments = effective_adjustment_totals(transactions)
-            for transaction in transactions:
-                balance = balances[transaction.shift_id]
-                if "balance_adjustment_in" not in balance:
-                    balance["balance_adjustment_in"] = balance["adjustment_in"]
-                    balance["balance_adjustment_out"] = balance["adjustment_out"]
-                    balance["adjustment_in"], balance["adjustment_out"] = display_adjustments.get(
-                        transaction.shift_id, (ZERO, ZERO)
-                    )
-
-        for balance in balances.values():
-            balance["closing_fuel"] = (
-                balance["opening_fuel"] + balance["received_fuel"] + balance["balance_transfer_in"]
-                - balance["engine_consumption"] - balance["balance_transfer_out"] - balance["issue_out"]
-                + balance.get("balance_adjustment_in", balance["adjustment_in"])
-                - balance.get("balance_adjustment_out", balance["adjustment_out"])
-            )
-        return balances
+        """Ledger balances for many shifts with one transaction query."""
+        return ledger.shift_balances(db, shifts)
 
     @staticmethod
     def _get_engine_data_by_shift(db: Session, shift_ids: list[int]) -> dict[int, dict[str, Decimal]]:
