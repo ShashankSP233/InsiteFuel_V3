@@ -1,7 +1,9 @@
 import logging
+import os
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from dotenv import dotenv_values
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -11,6 +13,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Settings are read from INSITEFUEL_-prefixed environment variables or .env
 # keys. A few early .env files used unprefixed names; those are still
 # accepted for these keys, with a warning, so an existing server keeps working.
+#
+# The unprefixed names are read from the .env file ONLY, never from the OS
+# environment: a server may have a machine-wide DATABASE_URL (or DEBUG) set for
+# another application, and that must never point InsiteFuel at another
+# database. They are also ignored whenever an INSITEFUEL_ value exists.
 _LEGACY_KEYS = {
     "app_name": "APP_NAME",
     "debug": "DEBUG",
@@ -18,18 +25,13 @@ _LEGACY_KEYS = {
 }
 
 
-def _prefixed_or_legacy(field: str) -> AliasChoices:
-    return AliasChoices(f"INSITEFUEL_{field.upper()}", _LEGACY_KEYS[field])
-
-
 class Settings(BaseSettings):
-    app_name: str = Field("InsiteFuel V3", validation_alias=_prefixed_or_legacy("app_name"))
-    debug: bool = Field(False, validation_alias=_prefixed_or_legacy("debug"))
+    # Only INSITEFUEL_APP_NAME / _DEBUG / _DATABASE_URL are read here; the
+    # old unprefixed names come in through load_settings() below.
+    app_name: str = "InsiteFuel V3"
+    debug: bool = False
 
-    database_url: str = Field(
-        "postgresql+psycopg://postgres:root@localhost:5432/insitefuel_v3",
-        validation_alias=_prefixed_or_legacy("database_url"),
-    )
+    database_url: str = "postgresql+psycopg://postgres:root@localhost:5432/insitefuel_v3"
 
     # --- IoT shift-data ingestion -------------------------------------
     # Shared secret the vendor sends in the X-API-Key header.  When empty,
@@ -82,21 +84,28 @@ class Settings(BaseSettings):
     )
 
 
-def legacy_setting_names_in_use(env_file: str = ".env") -> list[str]:
-    """Unprefixed setting names found in the OS environment or .env."""
-    import os
-
-    from dotenv import dotenv_values
-
-    file_values = dotenv_values(env_file) if os.path.exists(env_file) else {}
-    in_use = []
+def _legacy_values_from_env_file(env_file: str = ".env") -> dict[str, str]:
+    """Old unprefixed values from the .env file, where no INSITEFUEL_ value exists."""
+    file_values = dotenv_values(env_file) if env_file and os.path.exists(env_file) else {}
+    found = {}
     for field, legacy in _LEGACY_KEYS.items():
         prefixed = f"INSITEFUEL_{field.upper()}"
         if prefixed in os.environ or prefixed in file_values:
             continue
-        if legacy in file_values:
-            in_use.append(legacy)
-    return in_use
+        if file_values.get(legacy) is not None:
+            found[field] = file_values[legacy]
+    return found
 
 
-settings = Settings()
+def legacy_setting_names_in_use(env_file: str = ".env") -> list[str]:
+    """Unprefixed setting names that are being used from .env."""
+    return [_LEGACY_KEYS[field] for field in _legacy_values_from_env_file(env_file)]
+
+
+def load_settings(env_file: str | None = ".env") -> Settings:
+    # Values passed in directly take priority, but there are only any when the
+    # old name is in .env and no INSITEFUEL_ value exists anywhere.
+    return Settings(_env_file=env_file, **_legacy_values_from_env_file(env_file))
+
+
+settings = load_settings()
