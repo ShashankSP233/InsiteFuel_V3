@@ -2026,107 +2026,412 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
 }
 
 /* ============================================================
-   TOP NAVIGATION LAYOUT  (body.nav-top — user preference)
+   TOP NAVIGATION LAYOUT  (body.nav-top, user preference)
+   One white bar: brand, links, Management / Admin dropdowns,
+   Find shift and the account menu. Below 960px both layouts use
+   the same slide-in drawer.
    ============================================================ */
-body.nav-top .app-shell {
-  flex-direction: column;
-}
-
-body.nav-top .sidebar {
-  position: sticky;
-  top: 0;
-  inset: auto;
-  flex-direction: row;
-  align-items: center;
-  width: 100%;
-  height: 56px;
-  overflow: visible;
-  transform: none;
-  box-shadow: none;
-}
-
-body.nav-top .sidebar-brand {
-  height: 56px;
-  padding: 0 20px;
-  border-bottom: 0;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-body.nav-top .brand-sub,
-body.nav-top .sidebar-footer,
-body.nav-top .nav-group-label {
+.nav-group-toggle,
+.topbar-actions {
   display: none;
 }
 
-body.nav-top .sidebar-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 100%;
-  padding: 0 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-body.nav-top .sidebar-nav::-webkit-scrollbar {
-  display: none;
-}
-
-body.nav-top .nav-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
-}
-
-body.nav-top .nav-group + .nav-group {
-  margin-top: 0;
-  margin-left: 8px;
-  padding-left: 10px;
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-body.nav-top .nav-item {
-  width: auto;
-  padding: 7px 11px;
-  white-space: nowrap;
-  font-size: 13px;
-}
-
-body.nav-top .nav-item svg {
-  width: 16px;
-  height: 16px;
-}
-
-body.nav-top .nav-item.active {
-  box-shadow: inset 0 -2px 0 #5ca0ff;
-}
-
-body.nav-top .app-main {
-  margin-left: 0;
-}
-
-body.nav-top .app-header {
-  top: 56px;
-}
-
-body.nav-top .icon-btn,
-body.nav-top .sidebar-backdrop {
-  display: none !important;
-}
-
-/* Twelve admin links only fit at full width with icons. */
-@media (max-width: 1600px) {
-  body.nav-top .nav-item svg {
-    display: none;
+@media (min-width: 961px) {
+  body.nav-top {
+    --topbar-h: 60px;
   }
 
-  body.nav-top .nav-item {
-    padding: 7px 9px;
+  body.nav-top .app-shell {
+    flex-direction: column;
+  }
+
+  body.nav-top .sidebar {
+    position: sticky;
+    top: 0;
+    inset: auto;
+    z-index: 150;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+    width: 100%;
+    height: var(--topbar-h);
+    padding: 0 24px;
+    overflow: visible;
+    transform: none;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: saturate(180%) blur(10px);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    color: var(--ink2);
   }
 
   body.nav-top .sidebar-brand {
+    height: auto;
+    padding: 0 20px 0 0;
+    border: 0;
+  }
+
+  body.nav-top .brand-name {
+    color: var(--ink);
+    font-size: 16px;
+  }
+
+  body.nav-top .brand-name span {
+    color: var(--accent);
+  }
+
+  body.nav-top .brand-sub,
+  body.nav-top .sidebar-footer,
+  body.nav-top .nav-group-label {
+    display: none;
+  }
+
+  body.nav-top .sidebar-nav {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+  }
+
+  body.nav-top .nav-group {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  body.nav-top .nav-group + .nav-group {
+    margin: 0;
+  }
+
+  /* Links and dropdown triggers share one look: text tabs with an
+     accent underline for the current section. */
+  body.nav-top .nav-group > .nav-item,
+  body.nav-top .nav-group-toggle {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink3);
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 0.12s;
+  }
+
+  body.nav-top .nav-group > .nav-item svg {
+    display: none;
+  }
+
+  body.nav-top .nav-group > .nav-item:hover,
+  body.nav-top .nav-group-toggle:hover,
+  body.nav-top .nav-group-menu.open .nav-group-toggle {
+    background: transparent;
+    color: var(--ink);
+  }
+
+  body.nav-top .nav-group > .nav-item.active,
+  body.nav-top .nav-group-menu.has-active .nav-group-toggle {
+    background: transparent;
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  body.nav-top .nav-group > .nav-item.active::after,
+  body.nav-top .nav-group-menu.has-active .nav-group-toggle::after {
+    content: "";
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent);
+  }
+
+  body.nav-top .nav-group-toggle .chev,
+  .account-trigger .chev {
+    width: 14px;
+    height: 14px;
+    opacity: 0.6;
+    transition: transform 0.15s;
+  }
+
+  body.nav-top .nav-group-menu.open .chev,
+  .account-menu.open .account-trigger .chev {
+    transform: rotate(180deg);
+  }
+
+  /* Dropdown panels */
+  body.nav-top .nav-group-items,
+  .account-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    min-width: 230px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-4px);
+    transition: opacity 0.12s, transform 0.12s, visibility 0.12s;
+    z-index: 160;
+  }
+
+  body.nav-top .nav-group-items {
+    left: 0;
+  }
+
+  body.nav-top .nav-group-menu.open .nav-group-items,
+  .account-menu.open .account-dropdown {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+  }
+
+  body.nav-top .nav-group-items .nav-item {
+    gap: 10px;
+    padding: 8px 10px;
+    margin: 0;
+    color: var(--ink2);
+    font-size: 14px;
+    box-shadow: none;
+  }
+
+  body.nav-top .nav-group-items .nav-item svg {
+    display: block;
+    color: var(--ink3);
+    opacity: 1;
+  }
+
+  body.nav-top .nav-group-items .nav-item:hover {
+    background: var(--gray-bg);
+    color: var(--ink);
+  }
+
+  body.nav-top .nav-group-items .nav-item.active {
+    background: var(--accent-bg);
+    color: var(--accent);
+    box-shadow: none;
+  }
+
+  body.nav-top .nav-group-items .nav-item.active svg {
+    color: var(--accent);
+  }
+
+  /* Right side: Find shift + account */
+  body.nav-top .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex: 0 0 auto;
+  }
+
+  .topbar-icon {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    min-height: 0;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink2);
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    cursor: pointer;
+  }
+
+  .topbar-icon:hover {
+    border-color: var(--border-strong);
+    background: var(--surface2);
+    color: var(--ink);
+  }
+
+  .topbar-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .account-menu {
+    position: relative;
+  }
+
+  .account-trigger {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    min-height: 0;
+    padding: 0 8px 0 4px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink2);
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    cursor: pointer;
+  }
+
+  .account-trigger:hover,
+  .account-menu.open .account-trigger {
+    background: var(--gray-bg);
+  }
+
+  .account-name {
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .account-dropdown {
+    right: 0;
+    min-width: 250px;
+  }
+
+  .account-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 12px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .account-head .user-avatar {
+    width: 38px;
+    height: 38px;
+    font-size: 14px;
+  }
+
+  .menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    width: 100%;
+    min-height: 0;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink2);
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .menu-item:hover {
+    background: var(--gray-bg);
+    color: var(--ink);
+  }
+
+  .menu-item svg {
+    width: 17px;
+    height: 17px;
+    color: var(--ink3);
+  }
+
+  /* The page title becomes a plain heading at the top of the content
+     instead of a second sticky bar. */
+  body.nav-top .app-main {
+    margin-left: 0;
+  }
+
+  body.nav-top .app-header {
+    position: static;
+    max-width: 1320px;
+    width: 100%;
+    height: auto;
+    margin: 0 auto;
+    padding: 28px 28px 0;
+    background: transparent;
+    backdrop-filter: none;
+    border: 0;
+  }
+
+  body.nav-top .page-title {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  body.nav-top .page-subtitle {
+    margin-top: 2px;
+    font-size: 13px;
+  }
+
+  body.nav-top .header-actions,
+  body.nav-top .icon-btn,
+  body.nav-top .sidebar-backdrop {
+    display: none !important;
+  }
+
+  body.nav-top .wrap {
+    padding-top: 18px;
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1180px) {
+  body.nav-top .sidebar {
     padding: 0 16px;
+  }
+
+  body.nav-top .sidebar-brand {
+    padding-right: 10px;
+  }
+
+  body.nav-top .nav-group > .nav-item,
+  body.nav-top .nav-group-toggle {
+    padding: 0 9px;
+  }
+
+  .topbar-icon span,
+  .account-name {
+    display: none;
+  }
+
+  .topbar-icon {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+/* On small screens both layouts use the drawer; the toggle has no effect. */
+@media (max-width: 960px) {
+  .layout-toggle {
+    display: none !important;
   }
 }
 

@@ -126,6 +126,10 @@ async function showPage(page, { load = true } = {}) {
   }
   document.querySelectorAll(".tabPage").forEach((x) => x.classList.toggle("hidden", x.id !== page));
   document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("active", x.dataset.page === page));
+  document.querySelectorAll(".nav-group").forEach((group) =>
+    group.classList.toggle("has-active", Boolean(group.querySelector(`.tab-btn[data-page="${page}"]`))),
+  );
+  closeNavMenus();
   $("pageTitle").textContent = PAGES[page].title;
   $("pageSubtitle").textContent = PAGES[page].subtitle;
   document.title = `${PAGES[page].title} · InsiteFuel`;
@@ -171,6 +175,38 @@ function toggleNavLayout() {
 }
 
 applyNavLayout(localStorage.getItem(NAV_LAYOUT_KEY) || "top");
+
+// Top bar dropdowns: the Management / Admin groups and the account menu.
+function closeNavMenus(except = null) {
+  document.querySelectorAll(".nav-group-menu.open, .account-menu.open").forEach((menu) => {
+    if (menu === except) return;
+    menu.classList.remove("open");
+    menu.querySelector("[aria-expanded]")?.setAttribute("aria-expanded", "false");
+  });
+}
+
+function toggleNavGroup(button) {
+  const group = button.closest(".nav-group-menu");
+  const open = !group.classList.contains("open");
+  closeNavMenus(group);
+  group.classList.toggle("open", open);
+  button.setAttribute("aria-expanded", String(open));
+}
+
+function toggleAccountMenu() {
+  const menu = $("accountMenu");
+  const open = !menu.classList.contains("open");
+  closeNavMenus(menu);
+  menu.classList.toggle("open", open);
+  menu.querySelector(".account-trigger").setAttribute("aria-expanded", String(open));
+}
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".nav-group-menu, .account-menu")) closeNavMenus();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeNavMenus();
+});
 
 function toggleSidebar(force) {
   const open = force ?? !document.body.classList.contains("nav-open");
@@ -625,6 +661,12 @@ async function init() {
   $("userRole").textContent = ROLE_LABELS[me.role] || me.role;
   $("userRole").className = `role-badge role-${me.role}`;
   $("userAvatar").textContent = initials(displayName);
+  $("topUserAvatar").textContent = initials(displayName);
+  $("topUserAvatarLg").textContent = initials(displayName);
+  $("topUserName").textContent = displayName;
+  $("topUserFullName").textContent = displayName;
+  $("topUserRole").textContent = ROLE_LABELS[me.role] || me.role;
+  $("topUserRole").className = `role-badge role-${me.role}`;
   updateOpeningFuelPermission();
   showPage("shift", { load: false });
   await Promise.all([loadMaster(), loadUserNames()]);
