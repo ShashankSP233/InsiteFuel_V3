@@ -118,19 +118,41 @@ class AttachmentService:
         )
 
     @staticmethod
+    def linked_record(db: Session, attachment_id: int) -> str | None:
+        """Name of a record that uses this attachment, or None if unused."""
+        from sqlalchemy import select
+
+        from backend.models.shift_attachments import ShiftAttachment
+        from backend.models.sounding import Sounding
+        from backend.models.transfer_attachment import TransferAttachment
+
+        checks = (
+            (Sounding.attachment_id, "a sounding"),
+            (ShiftAttachment.attachment_id, "a shift"),
+            (TransferAttachment.attachment_id, "a transfer note"),
+        )
+        for column, label in checks:
+            if db.scalar(select(column).where(column == attachment_id).limit(1)) is not None:
+                return label
+        return None
+
+    @staticmethod
     def delete_attachment(
         db: Session,
         *,
         attachment: Attachment,
         deleted_by_user_id: int,
-    ) -> None:
+    ) -> Path:
+        """Delete the attachment record and return its file path.
 
-        storage_path = Path(
-            attachment.storage_path
-        )
-
-        if storage_path.exists():
-            storage_path.unlink()
+        The caller removes the file only after the transaction commits, so a
+        failed commit never leaves a record pointing at a missing file.
+        """
+        linked = AttachmentService.linked_record(db, attachment.id)
+        if linked is not None:
+            raise ValueError(
+                f"Attachment is used by {linked} and cannot be deleted. Unlink it first."
+            )
 
         AuditService.log(
             db,
@@ -147,5 +169,7 @@ class AttachmentService:
             },
         )
 
+        storage_path = Path(attachment.storage_path)
         db.delete(attachment)
         db.flush()
+        return storage_path

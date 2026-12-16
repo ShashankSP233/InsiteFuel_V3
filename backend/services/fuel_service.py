@@ -314,7 +314,7 @@ class FuelService:
                 "opening_fuel": str(shift.opening_fuel),
                 "status": shift.status,
             },
-            details="Shift created automatically as part of fuel ledger activity.",
+            details="Shift opened; opening fuel carried forward from the previous shift.",
         )
 
         return shift
@@ -507,6 +507,14 @@ class FuelService:
             - issue_out
             + adjustment_in
             - adjustment_out
+        )
+
+        # Display totals: show each adjustment's effective value, not the
+        # original + reversal + correction rows. The balance above uses all rows.
+        from backend.services.ledger import effective_adjustment_totals
+
+        adjustment_in, adjustment_out = effective_adjustment_totals(transactions).get(
+            shift_id, (Decimal("0"), Decimal("0"))
         )
 
         return {

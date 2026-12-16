@@ -586,7 +586,6 @@ class IotService:
         )
 
     @staticmethod
-    @staticmethod
     def _close_superseded_iot_shifts(
         db: Session, vessel: Vessel, shift_date: date, shift_name: str, user: User
     ) -> None:

@@ -351,6 +351,7 @@ class IotIngestionTest(unittest.TestCase):
         self.assertEqual(self.db.get(Shift, outcome.shift_id).status, "OPEN")
 
     # -- vendor sample ---------------------------------------------------------
+    @unittest.skipUnless(SAMPLE.exists(), "vendor sample file (gitignored) not present")
     def test_vendor_sample_first_window_rejected_second_processed(self):
         morning_raw, evening_raw = json.loads(SAMPLE.read_text())
         first = IotService.ingest(self.db, morning_raw)

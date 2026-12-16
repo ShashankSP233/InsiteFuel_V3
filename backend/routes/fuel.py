@@ -190,6 +190,7 @@ def get_shift_balance(
         balance = FuelService.calculate_shift_balance(
             db=db,
             shift_id=shift_id,
+            lock=False,
         )
 
         shift = db.get(Shift, shift_id)
@@ -622,6 +623,7 @@ def open_shift(
             vessel_id=payload.vessel_id,
             shift_date=payload.shift_date,
             shift_name=payload.shift_name,
+            created_by_user_id=current_user.id,
         )
 
         db.commit()
@@ -675,6 +677,7 @@ def get_shift_report(
         balance = FuelService.calculate_shift_balance(
             db=db,
             shift_id=shift_id,
+            lock=False,
         )
 
         transactions = FuelService.get_shift_transactions(

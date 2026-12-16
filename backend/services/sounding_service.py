@@ -8,7 +8,8 @@ from backend.models.shift import Shift
 from backend.models.sounding import Sounding
 from backend.models.vessel import Vessel
 from backend.services.audit_service import AuditService
-from backend.utils.time import now_ist
+from backend.config import settings
+from backend.utils.time import IST, now_ist
 
 
 class SoundingService:
@@ -17,14 +18,15 @@ class SoundingService:
     @staticmethod
     def get_deadline(report_date: date) -> datetime:
         """
-        Soundings for a shift/date are due by 06:00 UTC on the
-        following calendar day.
+        Soundings for a shift date are due on the following calendar day at
+        the configured IST time (INSITEFUEL_SOUNDING_DEADLINE_HOUR / _MINUTE,
+        06:00 by default). Morning and Evening shifts share the deadline.
         """
         deadline_day = report_date + timedelta(days=1)
         return datetime.combine(
             deadline_day,
-            time(6, 0),
-            tzinfo=now_ist().tzinfo,
+            time(settings.sounding_deadline_hour, settings.sounding_deadline_minute),
+            tzinfo=IST,
         )
 
     @staticmethod

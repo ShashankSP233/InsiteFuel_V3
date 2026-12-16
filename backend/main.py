@@ -27,7 +27,7 @@ from backend.routes.backup import router as backup_router
 
 from backend.database import SessionLocal
 from backend.services.bootstrap_service  import BootstrapService
-from backend.config import settings
+from backend.config import legacy_setting_names_in_use, settings
 from backend.routes.shift_attachments import router as shift_attachments_router
 from backend.routes.shift_archive import router as shift_archive_router
 from backend.routes.site import router as site_router
@@ -49,6 +49,14 @@ frontend_directory = Path(__file__).resolve().parent.parent / "frontend"
 
 @app.on_event("startup")
 def bootstrap_database():
+    legacy = legacy_setting_names_in_use()
+    if legacy:
+        logger.warning(
+            "Unprefixed settings in .env (%s) are deprecated; rename them to "
+            "INSITEFUEL_<NAME>, e.g. INSITEFUEL_DATABASE_URL.",
+            ", ".join(legacy),
+        )
+
     db = SessionLocal()
 
     try:

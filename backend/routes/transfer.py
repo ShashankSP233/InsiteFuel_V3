@@ -633,7 +633,7 @@ def admin_correct_transfer(
         )
 
     def action():
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
         if transfer is None:
             raise ValueError("Transfer not found.")
 

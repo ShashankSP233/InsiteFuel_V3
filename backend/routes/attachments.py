@@ -13,7 +13,6 @@ from backend.database import get_db
 from backend.dependencies import get_current_user, require_roles
 from backend.models.user import User, UserRole
 from backend.services.attachment_service import AttachmentService
-from backend.models.sounding import Sounding
 
 router = APIRouter(
     prefix="/api/attachments",
@@ -134,32 +133,15 @@ def delete_attachment(
             detail="Attachment not found.",
         )
 
-    # Prevent deleting attachments that are linked to a sounding.
-    sounding = (
-        db.query(Sounding)
-        .filter(
-            Sounding.attachment_id == attachment_id
-        )
-        .first()
-    )
-
-    if sounding is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Attachment is currently used by a sounding "
-                "and cannot be deleted."
-            ),
-        )
-
     try:
-        AttachmentService.delete_attachment(
+        storage_path = AttachmentService.delete_attachment(
             db=db,
             attachment=attachment,
             deleted_by_user_id=current_user.id,
         )
 
         db.commit()
+        storage_path.unlink(missing_ok=True)
 
         return {
             "message": "Attachment deleted successfully.",

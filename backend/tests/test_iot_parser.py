@@ -127,6 +127,7 @@ class ParserTest(unittest.TestCase):
     def test_non_object_payload(self):
         self.assertTrue(parse_payload([1, 2]).errors)
 
+    @unittest.skipUnless(SAMPLE.exists(), "vendor sample file (gitignored) not present")
     def test_vendor_sample_file(self):
         """The sample the vendor mailed: window 2 parses; window 1 has a duplicated Starboard run."""
         morning, evening = [parse_payload(p) for p in json.loads(SAMPLE.read_text())]

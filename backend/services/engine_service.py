@@ -92,6 +92,11 @@ class EngineService:
             consumption = (
                 hours_run * lph_rate
             ).quantize(Decimal("0.001"))
+        if consumption <= 0:
+            raise ValueError(
+                "Engine consumption must be greater than zero. "
+                "Enter a consumption or an LPH rate above zero."
+            )
 
         event = EngineEvent(
             shift_id=shift_id,

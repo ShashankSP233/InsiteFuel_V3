@@ -10,6 +10,7 @@ from backend.models.fuel import AdjustmentDirection, FuelTransaction, FuelTransa
 from backend.models.shift import Shift
 from backend.models.vessel import Vessel
 from backend.services.fuel_service import FuelService
+from backend.services.ledger import effective_adjustment_totals
 from backend.services.transfer_ledger import net_transfer_totals
 from backend.models.production import ProductionRecord
 from backend.models.project import Project
@@ -87,11 +88,23 @@ class DashboardService:
                     balances[shift_id]["transfer_in"] = transfer_in
                     balances[shift_id]["transfer_out"] = transfer_out
 
+            # Show each adjustment's effective value, not its correction rows.
+            display_adjustments = effective_adjustment_totals(transactions)
+            for transaction in transactions:
+                balance = balances[transaction.shift_id]
+                if "balance_adjustment_in" not in balance:
+                    balance["balance_adjustment_in"] = balance["adjustment_in"]
+                    balance["balance_adjustment_out"] = balance["adjustment_out"]
+                    balance["adjustment_in"], balance["adjustment_out"] = display_adjustments.get(
+                        transaction.shift_id, (ZERO, ZERO)
+                    )
+
         for balance in balances.values():
             balance["closing_fuel"] = (
                 balance["opening_fuel"] + balance["received_fuel"] + balance["balance_transfer_in"]
                 - balance["engine_consumption"] - balance["balance_transfer_out"] - balance["issue_out"]
-                + balance["adjustment_in"] - balance["adjustment_out"]
+                + balance.get("balance_adjustment_in", balance["adjustment_in"])
+                - balance.get("balance_adjustment_out", balance["adjustment_out"])
             )
         return balances
 
@@ -701,6 +714,7 @@ class DashboardService:
             balance = FuelService.calculate_shift_balance(
                 db,
                 shift.id,
+                lock=False,
             )
 
             consumption = Decimal(
@@ -982,6 +996,7 @@ class DashboardService:
             balance = FuelService.calculate_shift_balance(
                 db,
                 shift.id,
+                lock=False,
             )
 
             item["transfer_out"] += Decimal(
@@ -1146,6 +1161,7 @@ class DashboardService:
                 balance = FuelService.calculate_shift_balance(
                     db,
                     shift.id,
+                    lock=False,
                 )
 
                 transfer_out += Decimal(
@@ -1454,7 +1470,7 @@ class DashboardService:
             balance = FuelService.calculate_shift_balance(
                 db,
                 shift.id,
-                lock = False
+                lock=False,
             )
 
             closing_fuel = Decimal(

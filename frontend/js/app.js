@@ -460,7 +460,21 @@ async function uiPrompt(label, defaultValue = "", { title = "Enter a value", req
   return result.value == null ? "" : String(result.value);
 }
 
-async function api(path, options = {}) {
+// Identical write requests already in flight (a double click, a repeated
+// Enter) share one network call instead of posting twice.
+const inFlightWrites = new Map();
+
+function api(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  if (method === "GET" || options.body instanceof FormData) return sendApi(path, options);
+  const key = `${method} ${path} ${typeof options.body === "string" ? options.body : ""}`;
+  if (inFlightWrites.has(key)) return inFlightWrites.get(key);
+  const request = sendApi(path, options).finally(() => inFlightWrites.delete(key));
+  inFlightWrites.set(key, request);
+  return request;
+}
+
+async function sendApi(path, options = {}) {
   const headers = {
     ...(options.body instanceof FormData
       ? {}

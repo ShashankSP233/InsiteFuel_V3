@@ -114,6 +114,16 @@ def stub_row_locks(testcase):
         patcher.start()
         testcase.addCleanup(patcher.stop)
 
+    from backend.models.transfer import FuelTransfer
+    from backend.services.transfer_service import TransferService
+
+    patcher = patch.object(
+        TransferService, "lock_transfer",
+        side_effect=lambda db, transfer_id: db.get(FuelTransfer, transfer_id),
+    )
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+
 
 class ReceiptSession(FakeSession):
     def __init__(self, *args, scalar_results=None, **kwargs):

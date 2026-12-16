@@ -1,11 +1,32 @@
+import logging
+
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
+
+# Settings are read from INSITEFUEL_-prefixed environment variables or .env
+# keys. A few early .env files used unprefixed names; those are still
+# accepted for these keys, with a warning, so an existing server keeps working.
+_LEGACY_KEYS = {
+    "app_name": "APP_NAME",
+    "debug": "DEBUG",
+    "database_url": "DATABASE_URL",
+}
+
+
+def _prefixed_or_legacy(field: str) -> AliasChoices:
+    return AliasChoices(f"INSITEFUEL_{field.upper()}", _LEGACY_KEYS[field])
 
 
 class Settings(BaseSettings):
-    app_name: str = "InsiteFuel V3"
-    debug: bool = True
+    app_name: str = Field("InsiteFuel V3", validation_alias=_prefixed_or_legacy("app_name"))
+    debug: bool = Field(False, validation_alias=_prefixed_or_legacy("debug"))
 
-    database_url: str = "postgresql+psycopg://postgres:root@localhost:5432/insitefuel_v3"
+    database_url: str = Field(
+        "postgresql+psycopg://postgres:root@localhost:5432/insitefuel_v3",
+        validation_alias=_prefixed_or_legacy("database_url"),
+    )
 
     # --- IoT shift-data ingestion -------------------------------------
     # Shared secret the vendor sends in the X-API-Key header.  When empty,
@@ -20,8 +41,9 @@ class Settings(BaseSettings):
     # How often the background sweeper looks for IoT shifts due to close.
     iot_auto_close_check_seconds: int = 300
 
-    sounding_deadline_hour: int = 6
-    sounding_deadline_minute: int = 0
+    # Soundings for a shift date are due at this IST time on the next day.
+    sounding_deadline_hour: int = Field(6, ge=0, le=23)
+    sounding_deadline_minute: int = Field(0, ge=0, le=59)
 
     bootstrap_admin_username: str = "admin"
     bootstrap_admin_password: str = "ChangeMe@2026!"
@@ -32,7 +54,25 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         env_prefix="INSITEFUEL_",
+        populate_by_name=True,
     )
+
+
+def legacy_setting_names_in_use(env_file: str = ".env") -> list[str]:
+    """Unprefixed setting names found in the OS environment or .env."""
+    import os
+
+    from dotenv import dotenv_values
+
+    file_values = dotenv_values(env_file) if os.path.exists(env_file) else {}
+    in_use = []
+    for field, legacy in _LEGACY_KEYS.items():
+        prefixed = f"INSITEFUEL_{field.upper()}"
+        if prefixed in os.environ or prefixed in file_values:
+            continue
+        if legacy in file_values:
+            in_use.append(legacy)
+    return in_use
 
 
 settings = Settings()

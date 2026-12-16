@@ -18,6 +18,21 @@ from backend.models.transfer_attachment import TransferAttachment
 class TransferService:
 
     @staticmethod
+    def lock_transfer(db: Session, transfer_id: int) -> FuelTransfer | None:
+        """Load a transfer with a row lock, refreshing any cached copy.
+
+        Every state change goes through this so two concurrent requests (two
+        reviewers, a double click) cannot both pass a status check and post
+        the ledger twice. The second waits, then sees the new status.
+        """
+        return db.scalar(
+            select(FuelTransfer)
+            .where(FuelTransfer.id == transfer_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+    @staticmethod
     def record_balance_neutral_ledger(
         db: Session,
         *,
@@ -30,11 +45,7 @@ class TransferService:
         if not reason:
             raise ValueError("A reason is required.")
 
-        transfer = db.scalar(
-            select(FuelTransfer)
-            .where(FuelTransfer.id == transfer_id)
-            .with_for_update()
-        )
+        transfer = TransferService.lock_transfer(db, transfer_id)
         if transfer is None:
             raise ValueError("Transfer not found.")
         if transfer.status != TransferStatus.BALANCES_UPDATED.value:
@@ -243,7 +254,7 @@ class TransferService:
                 "Received quantity cannot be negative."
             )
 
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
@@ -330,7 +341,7 @@ class TransferService:
         submitted_by_user_id: int,
     ) -> FuelTransfer:
 
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
@@ -382,7 +393,7 @@ class TransferService:
                 "A rejection remark is required."
             )
 
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
@@ -439,7 +450,7 @@ class TransferService:
             vessel's fuel balance.
         """
 
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
@@ -627,7 +638,7 @@ class TransferService:
         notes: str | None = None,
         correction_reason: str | None = None,
     ):
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
@@ -789,9 +800,7 @@ class TransferService:
         if not reason:
             raise ValueError("A reason is required to void a transfer.")
 
-        transfer = db.scalar(
-            select(FuelTransfer).where(FuelTransfer.id == transfer_id).with_for_update()
-        )
+        transfer = TransferService.lock_transfer(db, transfer_id)
         if transfer is None:
             raise ValueError("Transfer not found.")
         status = getattr(transfer.status, "value", transfer.status)
@@ -986,7 +995,7 @@ class TransferService:
         correction_reason: str | None = None,
         reconcile_downstream: bool = False,
     ):
-        transfer = db.get(FuelTransfer, transfer_id)
+        transfer = TransferService.lock_transfer(db, transfer_id)
 
         if transfer is None:
             raise ValueError("Transfer not found.")
