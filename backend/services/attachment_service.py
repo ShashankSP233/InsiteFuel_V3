@@ -111,7 +111,7 @@ class AttachmentService:
             db,
             user_id=uploaded_by_user_id,
             action="UPLOAD_ATTACHMENT",
-            entity="Attachment",
+            entity="attachments",
             entity_id=attachment.id,
             new_values={
                 "original_filename": original_filename,
@@ -174,7 +174,7 @@ class AttachmentService:
             db,
             user_id=deleted_by_user_id,
             action="DELETE_ATTACHMENT",
-            entity="Attachment",
+            entity="attachments",
             entity_id=attachment.id,
             old_values={
                 "original_filename": attachment.original_filename,

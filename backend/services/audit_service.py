@@ -3,6 +3,23 @@ from sqlalchemy.orm import Session
 from backend.models.audit_log import AuditLog
 
 
+# Audit entries name the table they are about. Some older entries used the
+# model class name instead; those stay as stored and are read as aliases.
+LEGACY_ENTITY_NAMES = {
+    "Attachment": "attachments",
+    "Equipment": "equipment",
+    "Project": "projects",
+    "ProductionRecord": "production_records",
+    "Vessel": "vessels",
+}
+
+
+def entity_names(entity: str) -> tuple[str, ...]:
+    """The stored names that mean ``entity``: its table name and any old alias."""
+    canonical = LEGACY_ENTITY_NAMES.get(entity, entity)
+    return (canonical, *(old for old, new in LEGACY_ENTITY_NAMES.items() if new == canonical))
+
+
 class AuditService:
 
     @staticmethod
@@ -21,7 +38,7 @@ class AuditService:
         audit = AuditLog(
             user_id=user_id,
             action=action,
-            entity=entity,
+            entity=LEGACY_ENTITY_NAMES.get(entity, entity),
             entity_id=entity_id,
             old_values=old_values,
             new_values=new_values,
@@ -256,7 +273,7 @@ def _scope_conditions(shift_ids, vessel_id: int | None):
         & AuditLog.entity_id.in_(
             select(EngineEvent.id).where(EngineEvent.shift_id.in_(shift_ids))
         ),
-        (AuditLog.entity == "ProductionRecord")
+        AuditLog.entity.in_(entity_names("production_records"))
         & AuditLog.entity_id.in_(
             select(ProductionRecord.id).where(ProductionRecord.shift_id.in_(shift_ids))
         ),
@@ -271,10 +288,10 @@ def _scope_conditions(shift_ids, vessel_id: int | None):
 
         vessel_text = str(vessel_id)
         conditions.append(
-            AuditLog.entity.in_(("Vessel", "vessels")) & (AuditLog.entity_id == vessel_id)
+            AuditLog.entity.in_(entity_names("vessels")) & (AuditLog.entity_id == vessel_id)
         )
         conditions.append(
-            AuditLog.entity.in_(("Equipment", "equipment"))
+            AuditLog.entity.in_(entity_names("equipment"))
             & AuditLog.entity_id.in_(
                 select(Equipment.id).where(Equipment.vessel_id == vessel_id)
             )
@@ -311,7 +328,7 @@ def build_audit_query(
     if action:
         query = query.where(AuditLog.action == action)
     if entity:
-        query = query.where(AuditLog.entity == entity)
+        query = query.where(AuditLog.entity.in_(entity_names(entity)))
     if entity_id is not None:
         query = query.where(AuditLog.entity_id == entity_id)
     if user_id is not None:
@@ -408,12 +425,12 @@ def enrich_audit_rows(db, rows) -> list[dict]:
 
     equipment = load(
         Equipment,
-        ids_for({"Equipment", "equipment"})
+        ids_for(set(entity_names("equipment")))
         | {e for r in rows for e in _collect(r, ("equipment_id",))}
         | {e.equipment_id for e in engine_events.values()},
     )
 
-    vessel_ids = ids_for({"Vessel", "vessels"})
+    vessel_ids = ids_for(set(entity_names("vessels")))
     for r in rows:
         vessel_ids |= _collect(r, _VESSEL_KEYS)
     vessel_ids |= {s.vessel_id for s in shifts.values()}
@@ -429,7 +446,7 @@ def enrich_audit_rows(db, rows) -> list[dict]:
     )
     projects = load(
         Project,
-        ids_for({"projects", "Project"})
+        ids_for(set(entity_names("projects")))
         | {p for r in rows for p in _collect(r, ("project_id",))},
     )
     user_ids = {r.user_id for r in rows} | ids_for({"users"})
@@ -477,17 +494,17 @@ def enrich_audit_rows(db, rows) -> list[dict]:
             transfer_id = _first(r, ("transfer_id",))
 
         vessel_id = None
-        if r.entity in ("Vessel", "vessels"):
+        if r.entity in entity_names("vessels"):
             vessel_id = r.entity_id
         elif shift_id is not None and shift_id in shifts:
             vessel_id = shifts[shift_id].vessel_id
         else:
             vessel_id = _first(r, ("vessel_id",))
-            if vessel_id is None and r.entity in ("Equipment", "equipment") and r.entity_id in equipment:
+            if vessel_id is None and r.entity in entity_names("equipment") and r.entity_id in equipment:
                 vessel_id = equipment[r.entity_id].vessel_id
 
         equipment_id = None
-        if r.entity in ("Equipment", "equipment"):
+        if r.entity in entity_names("equipment"):
             equipment_id = r.entity_id
         elif r.entity == "engine_events" and r.entity_id in engine_events:
             equipment_id = engine_events[r.entity_id].equipment_id
@@ -514,7 +531,7 @@ def enrich_audit_rows(db, rows) -> list[dict]:
             context["equipment_name"] = equipment[equipment_id].name
         if r.entity in ("sites",) and r.entity_id in sites:
             context["site_name"] = sites[r.entity_id].name
-        if r.entity in ("projects", "Project") and r.entity_id in projects:
+        if r.entity in entity_names("projects") and r.entity_id in projects:
             context["project_name"] = projects[r.entity_id].name
         if r.entity == "users" and r.entity_id in users:
             context["target_user_name"] = _person(users[r.entity_id])

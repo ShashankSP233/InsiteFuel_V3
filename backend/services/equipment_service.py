@@ -108,7 +108,7 @@ def create_equipment(
         db,
         user_id=created_by_user_id,
         action="CREATE_EQUIPMENT",
-        entity="Equipment",
+        entity="equipment",
         entity_id=equipment.id,
         new_values={
             "vessel_id": equipment.vessel_id,
@@ -229,7 +229,7 @@ def update_equipment(
         db,
         user_id=updated_by_user_id,
         action="UPDATE_EQUIPMENT",
-        entity="Equipment",
+        entity="equipment",
         entity_id=equipment.id,
         old_values=old_values,
         new_values={

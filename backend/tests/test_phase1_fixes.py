@@ -185,5 +185,21 @@ class AttachmentPathTest(unittest.TestCase):
         self.assertTrue(attachment_file_path(stored).is_absolute(), "independent of the working directory")
 
 
+class AuditEntityNameTest(SqliteTestCase):
+    def test_new_entries_use_table_names_and_old_names_still_match(self):
+        from backend.models.audit_log import AuditLog
+        from backend.services.audit_service import AuditService, build_audit_query
+
+        AuditService.log(self.db, user_id=None, action="UPDATE_VESSEL", entity="Vessel", entity_id=7)
+        self.db.add(AuditLog(user_id=None, action="UPDATE_VESSEL", entity="Vessel", entity_id=7))  # as stored before
+        self.db.flush()
+
+        stored = sorted(row.entity for row in self.db.query(AuditLog).all())
+        self.assertEqual(stored, ["Vessel", "vessels"])
+        for name in ("vessels", "Vessel"):
+            found = self.db.scalars(build_audit_query(entity=name)).all()
+            self.assertEqual(len(found), 2, name)
+
+
 if __name__ == "__main__":
     unittest.main()
