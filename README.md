@@ -358,7 +358,8 @@ alembic upgrade head
 .\start.bat                   # or: python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
 ```
 
-Open <http://127.0.0.1:8010/ui>. The `/ui` part is needed.
+Open <http://127.0.0.1:8010>. The bare address opens the app at `/ui/`, so
+old `/ui` links and bookmarks keep working.
 
 The app object is `backend.main:app`; `uvicorn main:app` fails with
 "Could not import module main".
@@ -399,7 +400,7 @@ pm2 start C:\Windows\System32\cmd.exe --name InsiteFuel --cwd D:\InsiteFuel -- /
 pm2 save
 ```
 
-Users open `http://SERVER_IP:8010/ui`. If it works on the server but not
+Users open `http://SERVER_IP:8010` (old `/ui` links still work). If it works on the server but not
 from other PCs, allow the port through Windows Firewall (as Administrator):
 
 ```cmd
@@ -418,7 +419,7 @@ The full installation is in [setup.md](setup.md).
 5. `alembic upgrade head`
 6. `pm2 restart InsiteFuel`, then check `pm2 status` and
    `pm2 logs InsiteFuel --lines 50`.
-7. Open `/ui` and refresh the browser.
+7. Open the app and refresh the browser.
 
 ## Backups and restore
 
@@ -459,7 +460,7 @@ now and then, to know the backups work.
 | --- | --- |
 | PM2 shows `errored` | `pm2 logs InsiteFuel --lines 50` before recreating anything |
 | `ERR_CONNECTION_REFUSED` | `pm2 status`; `netstat -ano \| findstr :8010` |
-| Works on the server, not from other PCs | Server IP (`ipconfig`), firewall rule above, URL ends in `/ui` |
+| Works on the server, not from other PCs | Server IP (`ipconfig`), firewall rule above |
 | Cannot connect to the database | `python -c "from backend.config import settings; print(settings.database_url)"`; is PostgreSQL running? |
 | "Unprefixed settings in .env are deprecated" in the log | Rename the keys in `.env` to `INSITEFUEL_...` |
 | Backup fails: "pg_dump was not found" | Set `INSITEFUEL_PG_DUMP_PATH` to PostgreSQL's `bin\pg_dump.exe` |

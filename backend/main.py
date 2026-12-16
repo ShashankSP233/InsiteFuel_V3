@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
@@ -190,6 +190,12 @@ app.include_router(iot_router)
 app.include_router(lubricants_router)
 
 app.mount("/ui", StaticFiles(directory=frontend_directory, html=True), name="ui")
+
+
+@app.get("/", include_in_schema=False)
+def open_app():
+    """The bare address opens the app; existing /ui/ links keep working."""
+    return RedirectResponse(url="/ui/", status_code=307)
 
 @app.get("/api/health")
 def health():
