@@ -2210,3 +2210,28 @@ body.nav-top .sidebar-backdrop {
     transition: none !important;
   }
 }
+
+.empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface2);
+}
+
+.audit-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.audit-filters .audit-search {
+  grid-column: span 2;
+}
+
+@media (max-width: 640px) {
+  .audit-filters .audit-search {
+    grid-column: auto;
+  }
+}

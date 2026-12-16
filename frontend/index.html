@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fbf'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='700' font-size='14' fill='white' text-anchor='middle'%3EIF%3C/text%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-1" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-2" />
   </head>
 
   <body>
@@ -1591,7 +1591,7 @@
                 <span class="dot"></span>
                 Audit history
               </div>
-              <div id="adminShiftAudit" class="table-wrap"></div>
+              <div id="adminShiftAudit"></div>
             </div>
 
             <div id="adminReopenCard" class="card hidden">
@@ -1654,116 +1654,67 @@
 
         <section id="audit" class="tabPage hidden">
 
-          <!-- AUDIT FILTERS -->
-
           <div class="card">
+            <div class="section-head">Find activity</div>
+            <p class="muted mb8">Every change is recorded here with who made it, when and why. Records can't be edited or deleted.</p>
 
-            <div class="section-head">
-              <span class="dot"></span>
-              Audit Log
-            </div>
-
-            <div class="note">
-              Administrative record of changes made to the system.
-              Audit records cannot be edited or deleted.
-            </div>
-
-            <div class="grid">
-
+            <div class="audit-filters">
               <div>
-                <label>Action</label>
-
-                <input
-                  id="auditAction"
-                  type="text"
-                  placeholder="e.g. CREATE_VESSEL"
-                >
-              </div>
-
-              <div>
-                <label>Entity</label>
-
-                <input
-                  id="auditEntity"
-                  type="text"
-                  placeholder="e.g. VESSEL"
-                >
-              </div>
-
-              <div>
-                <label>User</label>
-
-                <select id="auditUser">
-                  <option value="">All users</option>
+                <label for="auditCategory">Type of change</label>
+                <select id="auditCategory" onchange="loadAudit(true)">
+                  <option value="">All activity</option>
+                  <option value="corrections">Corrections only</option>
+                  <option value="shifts">Shifts</option>
+                  <option value="fuel">Fuel receipts &amp; balances</option>
+                  <option value="engine">Engine logs</option>
+                  <option value="transfers">Transfers</option>
+                  <option value="issues">Fuel issues</option>
+                  <option value="soundings">Soundings</option>
+                  <option value="production">Production</option>
+                  <option value="files">Files</option>
+                  <option value="masters">Setup (projects, sites, vessels)</option>
+                  <option value="users">User accounts</option>
+                  <option value="iot">IoT</option>
+                  <option value="system">System</option>
                 </select>
               </div>
-
               <div>
-                <label>Entity ID</label>
-
-                <input
-                  id="auditEntityId"
-                  type="number"
-                  min="1"
-                  placeholder="Optional"
-                >
+                <label for="auditVessel">Vessel</label>
+                <select id="auditVessel" onchange="loadAudit(true)">
+                  <option value="">All vessels</option>
+                </select>
               </div>
-
+              <div>
+                <label for="auditUser">Done by</label>
+                <select id="auditUser" onchange="loadAudit(true)">
+                  <option value="">Everyone</option>
+                </select>
+              </div>
+              <div>
+                <label for="auditFrom">From</label>
+                <input id="auditFrom" type="date" onchange="loadAudit(true)">
+              </div>
+              <div>
+                <label for="auditTo">To</label>
+                <input id="auditTo" type="date" onchange="loadAudit(true)">
+              </div>
+              <div class="audit-search">
+                <label for="auditSearch">Search reasons and details</label>
+                <input id="auditSearch" type="search" placeholder="e.g. wrong quantity, Transfer #12" onkeydown="if(event.key === 'Enter') loadAudit(true)">
+              </div>
             </div>
-
 
             <div class="flex mt8">
-
-              <button
-                class="btn btn-primary"
-                onclick="loadAudit(true)"
-              >
-                Apply filters
-              </button>
-
-              <button
-                class="btn btn-ghost"
-                onclick="clearAuditFilters()"
-              >
-                Clear
-              </button>
-
-              <button
-                class="btn btn-ghost"
-                onclick="loadAudit()"
-              >
-                Refresh
-              </button>
-
+              <button class="btn btn-primary" onclick="loadAudit(true)">Search</button>
+              <button class="btn btn-ghost" onclick="clearAuditFilters()">Clear filters</button>
             </div>
-
           </div>
 
-
-          <!-- AUDIT TABLE -->
-
           <div class="card">
-
-            <div class="section-head">
-              <span class="dot"></span>
-              Audit records
-            </div>
-
-            <div
-              id="auditStatus"
-              class="muted mb8"
-            ></div>
-
-            <div
-              id="auditList"
-              class="table-wrap"
-            ></div>
-
-            <div
-              id="auditPagination"
-              class="flex mt8"
-            ></div>
-
+            <div class="section-head">Activity</div>
+            <div id="auditStatus" class="muted mb8"></div>
+            <div id="auditList"></div>
+            <div id="auditPagination" class="flex mt8"></div>
           </div>
 
         </section>
@@ -1811,6 +1762,6 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="/ui/js/app.js?v=ui-refine-1"></script>
+    <script src="/ui/js/app.js?v=ui-refine-2"></script>
   </body>
 </html>
