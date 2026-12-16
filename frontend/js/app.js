@@ -127,7 +127,7 @@ async function showPage(page, { load = true } = {}) {
   document.querySelectorAll(".tabPage").forEach((x) => x.classList.toggle("hidden", x.id !== page));
   document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("active", x.dataset.page === page));
   document.querySelectorAll(".nav-group").forEach((group) =>
-    group.classList.toggle("has-active", Boolean(group.querySelector(`.tab-btn[data-page="${page}"]`))),
+    group.classList.toggle("has-active", Boolean(group.querySelector(`.tab-btn[data-page="${page}"]:not(.top-quick-dup)`))),
   );
   closeNavMenus();
   $("pageTitle").textContent = PAGES[page].title;

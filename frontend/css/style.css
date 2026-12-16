@@ -2036,6 +2036,22 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
   display: none;
 }
 
+/* Direct admin links exist only in top-bar mode; the sidebar keeps them
+   in the Administration group. */
+.nav-quick {
+  display: none !important;
+}
+
+@media (min-width: 961px) {
+  body.nav-top[data-role="ADMIN"] .nav-quick {
+    display: flex !important;
+  }
+
+  body.nav-top .top-quick-dup {
+    display: none !important;
+  }
+}
+
 @media (min-width: 961px) {
   body.nav-top {
     --topbar-h: 60px;
