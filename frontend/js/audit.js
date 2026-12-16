@@ -454,8 +454,8 @@ function auditEntryHtml(entry, { showDate = false } = {}) {
   const time = Number.isNaN(when.getTime())
     ? esc(entry.created_at || "")
     : esc(showDate
-      ? when.toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
-      : when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
+      ? when.toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      : when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }));
   const context = auditContextHtml(entry);
   const correction = AUDIT_CORRECTIONS.has(entry.action)
     ? '<span class="cat-badge tone-red">Correction</span>'

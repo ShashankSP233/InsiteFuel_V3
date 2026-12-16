@@ -1498,7 +1498,7 @@ function addEquipment() {
     <td>New</td>
 
     <td>
-      <select id="newEquipmentVessel">
+      <select id="newEquipmentVessel" data-vessel-select>
         <option value="">Select Vessel</option>
         ${vesselOptions}
       </select>
@@ -1649,6 +1649,7 @@ async function editEquipment(id) {
     <td>
       <select
         class="master-inline-input"
+        data-vessel-select
         id="editEquipmentVessel_${id}">
         ${vesselOptions}
       </select>

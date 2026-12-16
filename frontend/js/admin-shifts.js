@@ -964,7 +964,7 @@ async function correctAdminReceipt(transactionId) {
       fields: [
         { name: "quantity", label: "Quantity (L)", type: "number", min: 0, step: "0.001", required: true, value: transaction.quantity,
           validate: (value) => (value <= 0 ? "Quantity must be greater than zero." : "") },
-        { name: "source", label: "Received from", type: "select", options: sourceOptions, value: transaction.source_vessel_id ?? "" },
+        { name: "source", label: "Received from", type: "select", vesselPicker: true, options: sourceOptions, value: transaction.source_vessel_id ?? "" },
         { name: "fuelSource", label: "Source name (for a manual source)", value: transaction.fuel_source || "",
           validate: (value, values) => (!values.source && !value.trim() ? "Enter where the fuel came from." : "") },
         { name: "remarks", label: "Remarks", value: transaction.remarks || "" },

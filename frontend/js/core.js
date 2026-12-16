@@ -315,7 +315,7 @@ function openDialog({
         const required = field.required ? " required" : "";
         let control;
         if (field.type === "select") {
-          control = `<select id="${id}" name="${esc(field.name)}"${required}>${(field.options || [])
+          control = `<select id="${id}" name="${esc(field.name)}"${required}${field.vesselPicker ? " data-vessel-select" : ""}>${(field.options || [])
             .map((option) => {
               const [optionValue, optionLabel] = Array.isArray(option) ? option : [option, option];
               return `<option value="${esc(optionValue)}"${String(optionValue) === String(value) ? " selected" : ""}>${esc(optionLabel)}</option>`;
@@ -546,7 +546,11 @@ function formatDateTime(value) {
     return value;
   }
 
-  return d.toLocaleString();
+  // Always 24-hour, whatever the computer's regional setting.
+  return d.toLocaleString(undefined, {
+    day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
 }
 
 function formatDateOnly(value) {
@@ -591,7 +595,7 @@ function vesselProjectName(vessel) {
 
 // Builds <option>s for vessels grouped under an <optgroup> per project.
 // optionFn(vessel) returns the <option> HTML for one vessel.
-function groupedVesselOptions(rows, optionFn = (v) => `<option value="${v.id}">${esc(v.name)}</option>`) {
+function groupedVesselOptions(rows, optionFn = (v) => `<option value="${v.id}" data-code="${esc(v.code || "")}">${esc(v.name)}</option>`) {
   const groups = new Map();
   rows.forEach((vessel) => {
     const name = vesselProjectName(vessel) || "No project";
@@ -617,6 +621,8 @@ function vesselSelect(id, rows, placeholder = "", { activeOnly = true } = {}) {
   const el = $(id);
   if (!el) return;
   const list = activeOnly ? rows.filter((x) => x.is_active !== false) : rows;
+  el.setAttribute("data-vessel-select", "");
+  if (typeof enhanceVesselSelect === "function") enhanceVesselSelect(el);
   el.innerHTML =
     (placeholder ? `<option value="">${esc(placeholder)}</option>` : "") +
     groupedVesselOptions(list);

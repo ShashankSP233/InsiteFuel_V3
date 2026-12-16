@@ -476,7 +476,8 @@ a {
 }
 
 .engine-entry-fields.grid {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  /* Start and Stop hold a date and a 24-hour time box each. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.6fr) minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 1fr);
   align-items: end;
 }
 
@@ -2753,4 +2754,152 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
   color: var(--ink3);
   font-size: 13px;
   white-space: nowrap;
+}
+
+/* ============================================================
+   VESSEL PICKER — searchable vessel dropdowns (js/vessel-picker.js)
+   ============================================================ */
+.vs-wrap {
+  position: relative;
+  width: 100%;
+}
+.vs-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0 !important;
+  white-space: nowrap;
+}
+.vs-display,
+.vs-display:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+.vs-display {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 34px 8px 11px;
+  overflow: hidden;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.vs-display:hover {
+  background-color: var(--surface);
+  border-color: var(--ink4);
+  color: var(--ink);
+}
+.vs-display.vs-placeholder:hover {
+  color: var(--ink3);
+}
+.vs-display:focus-visible,
+.vs-display[aria-expanded="true"] {
+  border-color: var(--accent);
+  box-shadow: var(--focus);
+}
+.vs-display.vs-placeholder {
+  color: var(--ink3);
+}
+.vs-display:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  color: var(--ink4);
+  background-color: var(--surface2);
+}
+.vs-inline .vs-display {
+  min-width: 90px;
+  min-height: 32px;
+  padding: 5px 28px 5px 8px;
+  font-size: 13px;
+}
+.vs-panel {
+  position: fixed;
+  z-index: 700;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+.vs-panel .vs-search {
+  flex: none;
+  margin-bottom: 6px;
+}
+.vs-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+.vs-group {
+  padding: 8px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink4);
+}
+.vs-item {
+  padding: 7px 10px;
+  font-size: 14px;
+  color: var(--ink2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.vs-item.grouped {
+  padding-left: 16px;
+}
+.vs-item.selected {
+  font-weight: 600;
+  color: var(--accent);
+}
+.vs-item.active,
+.vs-item:hover {
+  background: var(--accent-bg);
+}
+.vs-empty {
+  padding: 10px;
+  font-size: 13px;
+  color: var(--ink4);
+}
+.vs-code {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink4);
+}
+
+/* 24-hour date + time entry (js/datetime24.js). */
+.dt24 {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.dt24 .dt24-date {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dt24 .dt24-time {
+  flex: 0 0 72px;
+  width: 72px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fbf'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='700' font-size='14' fill='white' text-anchor='middle'%3EIF%3C/text%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-16" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-20" />
   </head>
 
   <body>
@@ -143,7 +143,7 @@
 
               <div>
                 <label>Vessel</label>
-                <select id="shiftVessel"></select>
+                <select id="shiftVessel" data-vessel-select></select>
               </div>
 
               <div>
@@ -280,7 +280,7 @@
               <div>
                 <label>Fuel received from</label>
                 <select
-                  id="receiptSourceSelect"
+                  id="receiptSourceSelect" data-vessel-select
                   onchange="toggleManualFuelSource()"
                 >
                   <option value="">Select source</option>
@@ -479,12 +479,12 @@
 
               <div>
                 <label>Source vessel</label>
-                <select id="transferFrom"></select>
+                <select id="transferFrom" data-vessel-select></select>
               </div>
 
               <div>
                 <label>Destination vessel</label>
-                <select id="transferTo"></select>
+                <select id="transferTo" data-vessel-select></select>
               </div>
 
               <div>
@@ -550,7 +550,7 @@
               <div class="section-head"><span class="dot"></span>Issue fuel to an untracked vessel</div>
               <div class="note">The issue is deducted from the source shift only after an administrator approves it. No balance or shift is created for the receiving vessel.</div>
               <div class="grid">
-                <div><label>Source vessel</label><select id="issueSourceVessel"></select></div>
+                <div><label>Source vessel</label><select id="issueSourceVessel" data-vessel-select></select></div>
                 <div><label>Shift date</label><input id="issueDate" type="date" /></div>
                 <div><label>Shift</label><select id="issueShift"><option value="">Auto — Current Shift</option><option value="MORNING">Morning</option><option value="EVENING">Evening</option></select></div>
                 <div><label>Receiving vessel</label><input id="issueReceivingVessel" maxlength="200" /></div>
@@ -576,7 +576,7 @@
                     <option value="BALANCES_UPDATED">Approved</option><option value="REJECTED">Rejected</option><option value="VOIDED">Voided</option>
                   </select>
                 </div>
-                <div><label>Vessel</label><select id="transferReportVessel"><option value="">All vessels</option></select></div>
+                <div><label>Vessel</label><select id="transferReportVessel" data-vessel-select><option value="">All vessels</option></select></div>
               </div>
               <button class="btn btn-primary mt8" onclick="loadTransferReport()">Apply filters</button>
               <button class="btn mt8" onclick="exportTransferReport()">Export CSV</button>
@@ -592,7 +592,7 @@
                 <div><label>From shift date</label><input id="issueReportFrom" type="date" /></div>
                 <div><label>To shift date</label><input id="issueReportTo" type="date" /></div>
                 <div><label>Status</label><select id="issueReportStatus"><option value="">All statuses</option><option value="PENDING">Pending</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></div>
-                <div><label>Source vessel</label><select id="issueReportVessel"><option value="">All vessels</option></select></div>
+                <div><label>Source vessel</label><select id="issueReportVessel" data-vessel-select><option value="">All vessels</option></select></div>
               </div>
               <button class="btn btn-primary mt8" onclick="loadFuelIssueReport()">Apply filters</button>
               <button class="btn mt8" onclick="exportFuelIssueReport()">Export CSV</button>
@@ -633,7 +633,7 @@
 
               <div>
                 <label>Vessel</label>
-                <select id="productionVessel"></select>
+                <select id="productionVessel" data-vessel-select></select>
               </div>
 
               <div>
@@ -721,7 +721,7 @@
 
               <div>
                 <label>Vessel</label>
-                <select id="soundingVessel"></select>
+                <select id="soundingVessel" data-vessel-select></select>
               </div>
 
               <div>
@@ -824,7 +824,7 @@
 
               <div>
                 <label>Vessel (optional)</label>
-                <select id="dashVessel">
+                <select id="dashVessel" data-vessel-select>
                   <option value="">All vessels</option>
                 </select>
               </div>
@@ -945,7 +945,7 @@
               </div>
               <div>
                 <label for="shiftFuelReportVessel">Vessel</label>
-                <select id="shiftFuelReportVessel">
+                <select id="shiftFuelReportVessel" data-vessel-select>
                   <option value="">All vessels</option>
                 </select>
               </div>
@@ -1264,7 +1264,7 @@
 
               <div>
                 <label>Vessel</label>
-                <select id="masterEquipmentVessel"></select>
+                <select id="masterEquipmentVessel" data-vessel-select></select>
               </div>
 
             </div>
@@ -1292,7 +1292,7 @@
 
               <div>
                 <label>Vessel</label>
-                <select id="masterThresholdVessel"></select>
+                <select id="masterThresholdVessel" data-vessel-select></select>
               </div>
 
               <div>
@@ -1418,7 +1418,7 @@
             <div class="grid">
               <div>
                 <label for="adminShiftVessel">Vessel</label>
-                <select id="adminShiftVessel"></select>
+                <select id="adminShiftVessel" data-vessel-select></select>
               </div>
               <div>
                 <label for="adminShiftFrom">From date</label>
@@ -1548,7 +1548,7 @@
                 <div id="adminEngineEditorTitle" class="section-head">
                   Add engine event
                 </div>
-                <div class="grid">
+                <div class="grid engine-entry-fields">
                   <div>
                     <label for="adminEngineEquipment">Equipment</label>
                     <select id="adminEngineEquipment"></select>
@@ -1752,7 +1752,7 @@
               </div>
               <div>
                 <label for="auditVessel">Vessel</label>
-                <select id="auditVessel" onchange="loadAudit(true)">
+                <select id="auditVessel" data-vessel-select onchange="loadAudit(true)">
                   <option value="">All vessels</option>
                 </select>
               </div>
@@ -1812,7 +1812,7 @@
           <div class="card">
             <div class="section-head"><span class="dot"></span>Vessel</div>
             <div class="grid">
-              <div><label for="lubVessel">Vessel</label><select id="lubVessel" onchange="loadLubricantVessel()"></select></div>
+              <div><label for="lubVessel">Vessel</label><select id="lubVessel" data-vessel-select onchange="loadLubricantVessel()"></select></div>
               <div class="flex" style="align-items:end">
                 <button class="btn" type="button" onclick="addLubricantToVessel()">Add lubricant to vessel</button>
               </div>
@@ -1834,7 +1834,7 @@
                 <option value="ADJUSTMENT_OUT">Adjustment &minus; (stock missing)</option>
               </select></div>
               <div><label for="lubEntryQuantity">Quantity</label><input id="lubEntryQuantity" type="number" min="0" step="0.001" placeholder="0" /></div>
-              <div id="lubEntryToWrap" class="hidden"><label for="lubEntryTo">To vessel</label><select id="lubEntryTo"></select></div>
+              <div id="lubEntryToWrap" class="hidden"><label for="lubEntryTo">To vessel</label><select id="lubEntryTo" data-vessel-select></select></div>
               <div><label for="lubEntryRemarks">Remarks <span class="muted">(optional)</span></label><input id="lubEntryRemarks" maxlength="500" placeholder="e.g. Engine oil top-up" /></div>
             </div>
             <button class="btn btn-primary mt8" type="button" onclick="recordLubricantChange()">Record change</button>
@@ -1891,21 +1891,23 @@
     <script src="/ui/vendor/chart-4.6.3.umd.min.js"></script>
     <!-- Classic scripts sharing one global scope (the page uses inline onclick
          handlers). Order matters: core.js first, main.js last. -->
-    <script src="/ui/js/core.js?v=ui-refine-16"></script>
-    <script src="/ui/js/shift.js?v=ui-refine-16"></script>
-    <script src="/ui/js/transfers.js?v=ui-refine-16"></script>
-    <script src="/ui/js/production.js?v=ui-refine-16"></script>
-    <script src="/ui/js/attachments.js?v=ui-refine-16"></script>
-    <script src="/ui/js/soundings.js?v=ui-refine-16"></script>
-    <script src="/ui/js/dashboard.js?v=ui-refine-16"></script>
-    <script src="/ui/js/reports.js?v=ui-refine-16"></script>
-    <script src="/ui/js/charts.js?v=ui-refine-16"></script>
-    <script src="/ui/js/masters.js?v=ui-refine-16"></script>
-    <script src="/ui/js/admin-shifts.js?v=ui-refine-16"></script>
-    <script src="/ui/js/audit.js?v=ui-refine-16"></script>
-    <script src="/ui/js/users.js?v=ui-refine-16"></script>
-    <script src="/ui/js/iot.js?v=ui-refine-16"></script>
-    <script src="/ui/js/lubricants.js?v=ui-refine-16"></script>
-    <script src="/ui/js/main.js?v=ui-refine-16"></script>
+    <script src="/ui/js/core.js?v=ui-refine-20"></script>
+    <script src="/ui/js/vessel-picker.js?v=ui-refine-20"></script>
+    <script src="/ui/js/datetime24.js?v=ui-refine-20"></script>
+    <script src="/ui/js/shift.js?v=ui-refine-20"></script>
+    <script src="/ui/js/transfers.js?v=ui-refine-20"></script>
+    <script src="/ui/js/production.js?v=ui-refine-20"></script>
+    <script src="/ui/js/attachments.js?v=ui-refine-20"></script>
+    <script src="/ui/js/soundings.js?v=ui-refine-20"></script>
+    <script src="/ui/js/dashboard.js?v=ui-refine-20"></script>
+    <script src="/ui/js/reports.js?v=ui-refine-20"></script>
+    <script src="/ui/js/charts.js?v=ui-refine-20"></script>
+    <script src="/ui/js/masters.js?v=ui-refine-20"></script>
+    <script src="/ui/js/admin-shifts.js?v=ui-refine-20"></script>
+    <script src="/ui/js/audit.js?v=ui-refine-20"></script>
+    <script src="/ui/js/users.js?v=ui-refine-20"></script>
+    <script src="/ui/js/iot.js?v=ui-refine-20"></script>
+    <script src="/ui/js/lubricants.js?v=ui-refine-20"></script>
+    <script src="/ui/js/main.js?v=ui-refine-20"></script>
   </body>
 </html>
