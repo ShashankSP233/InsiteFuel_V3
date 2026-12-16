@@ -2685,3 +2685,55 @@ body:not([data-role="ADMIN"]):not([data-role="MANAGER"]) .management-only {
   border-top: 2px solid var(--border-strong);
   background: var(--surface2);
 }
+
+/* One table per lubricant (default register layout): no sideways scrolling. */
+.lub-stack {
+  display: grid;
+  gap: 14px;
+}
+.lub-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin-bottom: 4px;
+}
+.lub-block-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+.lub-block-stock {
+  margin-left: auto;
+  color: var(--ink3);
+  font-size: 13px;
+}
+.lub-block-stock b {
+  color: var(--ink);
+}
+.lub-block-empty {
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+.lub-stack th,
+.lub-stack td {
+  padding: 7px 10px;
+}
+.lub-stack td:first-child {
+  white-space: nowrap;
+}
+.lub-stack .lub-remarks {
+  color: var(--ink3);
+  min-width: 180px;
+}
+/* Same column widths in every lubricant's table, so they line up. */
+.lub-stack table {
+  table-layout: fixed;
+}
+.lub-stack th:first-child {
+  width: 110px;
+}
+.lub-stack th.num {
+  width: 12%;
+}

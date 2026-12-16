@@ -108,6 +108,7 @@ async function loadLubricantsPage() {
   if (!$("lubEntryDate").value) $("lubEntryDate").value = today();
   $("lubEntryDate").max = today();
   updateLubricantEntryForm();
+  $("lubRegisterView").value = localStorage.getItem(LUB_VIEW_KEY) === "wide" ? "wide" : "stacked";
   await loadLubricantTypes();
   await loadLubricantVessel();
 }
@@ -298,16 +299,81 @@ async function loadLubricantRegister() {
   }
 }
 
-// Laid out like the paper register: per lubricant, opening, received,
-// consumption, transferred, balance and remarks for each day with changes.
+// Two layouts. "stacked" (default): one narrow table per lubricant, listed
+// down the page, so a vessel with many lubricants needs no sideways
+// scrolling. "wide": all lubricants side by side, like the paper register
+// and the Excel export.
+const LUB_VIEW_KEY = "insitefuel.lubRegisterView";
+
+function changeLubricantRegisterView() {
+  localStorage.setItem(LUB_VIEW_KEY, $("lubRegisterView").value);
+  if (lubRegisterData) renderLubricantRegister();
+}
+
+// The lubricants the register shows: all, or the one picked in the filter.
+function lubRegisterLubricants() {
+  const data = lubRegisterData;
+  const filter = $("lubRegisterLubricant");
+  const keep = filter.value;
+  filter.innerHTML = '<option value="">All lubricants</option>' + data.lubricants
+    .map((l) => `<option value="${l.id}">${esc(l.name)} (${esc(l.unit)})</option>`)
+    .join("");
+  if (data.lubricants.some((l) => String(l.id) === keep)) filter.value = keep;
+  return filter.value ? data.lubricants.filter((l) => String(l.id) === filter.value) : data.lubricants;
+}
+
 function renderLubricantRegister() {
   const data = lubRegisterData;
-  const lubs = data.lubricants;
-  if (!lubs.length) {
-    $("lubRegister").innerHTML = '<div class="empty-state muted">No lubricants on this vessel yet.</div>';
+  if (!data) return;
+  const box = $("lubRegister");
+  if (!data.lubricants.length) {
+    box.className = "lub-stack mt8";
+    box.innerHTML = '<div class="empty-state muted">No lubricants on this vessel yet.</div>';
     $("lubEntries").innerHTML = "";
     return;
   }
+  const lubs = lubRegisterLubricants();
+  const wide = $("lubRegisterView").value === "wide";
+  box.className = wide ? "table-wrap lub-register mt8" : "lub-stack mt8";
+  box.innerHTML = wide ? lubWideRegisterHtml(data, lubs) : lubStackedRegisterHtml(data, lubs);
+  renderLubricantEntries();
+}
+
+const lubNum = (v) => (n(v) ? f(v) : "");
+const lubStockLabel = () => ($("lubTo").value ? `Stock on ${formatDateOnly($("lubTo").value)}` : "Current stock");
+
+function lubStackedRegisterHtml(data, lubs) {
+  return lubs.map((l) => {
+    const key = String(l.id);
+    const rows = data.rows.filter((row) => row.cells[key]);
+    const head = `<div class="lub-block-head">
+        <span class="lub-block-name">${esc(l.name)} <span class="muted">(${esc(l.unit)})</span></span>
+        ${l.is_active ? "" : '<span class="pill pill-gray">Not tracked</span>'}
+        <span class="lub-block-stock">${esc(lubStockLabel())}: <b>${f(data.closing[key])} ${esc(l.unit)}</b></span>
+      </div>`;
+    if (!rows.length) {
+      return `<div class="lub-block">${head}<div class="muted lub-block-empty">No changes in this period.</div></div>`;
+    }
+    const body = rows.map((row) => {
+      const c = row.cells[key];
+      return `<tr>
+          <td>${esc(formatDateOnly(row.date))}</td>
+          <td class="num">${f(c.opening)}</td>
+          <td class="num">${lubNum(c.received)}</td>
+          <td class="num">${lubNum(c.consumption)}</td>
+          <td class="num">${lubNum(c.transferred)}</td>
+          <td class="num"><b>${f(c.balance)}</b></td>
+          <td class="lub-remarks">${esc(c.remarks)}</td>
+        </tr>`;
+    }).join("");
+    return `<div class="lub-block">${head}<div class="table-wrap"><table>
+        <thead><tr><th>Date</th><th class="num">Opening</th><th class="num">Received</th><th class="num">Consumption</th>
+          <th class="num">Transferred</th><th class="num">Balance</th><th>Remarks</th></tr></thead>
+        <tbody>${body}</tbody></table></div></div>`;
+  }).join("");
+}
+
+function lubWideRegisterHtml(data, lubs) {
   const subHeads = ["Opening", "Received", "Consumption", "Transferred", "Balance", "Remarks"];
   const head1 = `<tr><th rowspan="2" class="lub-date">Date</th>${lubs
     .map((l, i) => `<th colspan="6" class="lub-group lub-group-${i % 2}">${esc(l.name)} (${esc(l.unit)})</th>`)
@@ -315,11 +381,12 @@ function renderLubricantRegister() {
   const head2 = `<tr>${lubs
     .map((l, i) => subHeads.map((h) => `<th class="lub-sub lub-group-${i % 2}${h === "Remarks" ? "" : " num"}">${h}</th>`).join(""))
     .join("")}</tr>`;
+  const ids = new Set(lubs.map((l) => String(l.id)));
+  const rows = data.rows.filter((row) => Object.keys(row.cells).some((k) => ids.has(k)));
 
   const carried = {};
   lubs.forEach((l) => { carried[l.id] = n(data.start[String(l.id)]); });
-  const num = (v) => (n(v) ? f(v) : "");
-  const body = data.rows.map((row) => {
+  const body = rows.map((row) => {
     const cells = lubs.map((l, i) => {
       const cell = row.cells[String(l.id)];
       const g = `lub-group-${i % 2}`;
@@ -330,27 +397,27 @@ function renderLubricantRegister() {
       carried[l.id] = n(cell.balance);
       return [
         `<td class="num ${g}">${f(cell.opening)}</td>`,
-        `<td class="num ${g}">${num(cell.received)}</td>`,
-        `<td class="num ${g}">${num(cell.consumption)}</td>`,
-        `<td class="num ${g}">${num(cell.transferred)}</td>`,
+        `<td class="num ${g}">${lubNum(cell.received)}</td>`,
+        `<td class="num ${g}">${lubNum(cell.consumption)}</td>`,
+        `<td class="num ${g}">${lubNum(cell.transferred)}</td>`,
         `<td class="num ${g}"><b>${f(cell.balance)}</b></td>`,
         `<td class="lub-remarks ${g}">${esc(cell.remarks)}</td>`,
       ].join("");
     }).join("");
     return `<tr><td class="lub-date">${esc(formatDateOnly(row.date))}</td>${cells}</tr>`;
   }).join("");
-  const closing = `<tr class="lub-closing"><td class="lub-date">${$("lubTo").value ? `Stock on ${esc(formatDateOnly($("lubTo").value))}` : "Current stock"}</td>${lubs
+  const closing = `<tr class="lub-closing"><td class="lub-date">${esc(lubStockLabel())}</td>${lubs
     .map((l, i) => `<td class="lub-group-${i % 2}" colspan="4"></td><td class="num lub-group-${i % 2}"><b>${f(data.closing[String(l.id)])}</b></td><td class="lub-group-${i % 2}"></td>`)
     .join("")}</tr>`;
-  const empty = data.rows.length ? "" : `<tr><td colspan="${1 + lubs.length * 6}" class="muted">No changes in this period.</td></tr>`;
-  $("lubRegister").innerHTML = `<table><thead>${head1}${head2}</thead><tbody>${body}${empty}${closing}</tbody></table>`;
-  renderLubricantEntries();
+  const empty = rows.length ? "" : `<tr><td colspan="${1 + lubs.length * 6}" class="muted">No changes in this period.</td></tr>`;
+  return `<table><thead>${head1}${head2}</thead><tbody>${body}${empty}${closing}</tbody></table>`;
 }
 
 function renderLubricantEntries() {
   const data = lubRegisterData;
   const names = Object.fromEntries(data.lubricants.map((l) => [String(l.id), l]));
-  const rows = [...data.entries].reverse().map((e) => {
+  const only = $("lubRegisterLubricant").value;
+  const rows = [...data.entries].reverse().filter((e) => !only || String(e.lubricant_id) === only).map((e) => {
     const lub = names[String(e.lubricant_id)] || {};
     let kind = LUBRICANT_KIND_LABELS[e.transaction_type] || e.transaction_type;
     if (e.transaction_type === "TRANSFER_OUT" && e.counterparty_vessel_name) kind = `Transferred to ${e.counterparty_vessel_name}`;
