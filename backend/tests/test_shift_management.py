@@ -138,6 +138,7 @@ class ShiftManagementTests(unittest.TestCase):
             status="OPEN",
             advancement_m=None,
             dredging_hours=None,
+            calculated_closing_fuel=100,
         )
         db = FakeSession(
             shift=shift,
@@ -145,11 +146,11 @@ class ShiftManagementTests(unittest.TestCase):
             sounding_count=0,
         )
 
-        with patch.object(fuel_service.FuelService, "recalculate_shift") as recalculate:
+        with patch.object(fuel_service.FuelService, "recalculate_shift"):
             with self.assertRaisesRegex(ValueError, "without at least one sounding"):
                 FuelService.close_shift(db, shift.id)
 
-        recalculate.assert_not_called()
+        self.assertEqual(shift.status, "OPEN")
 
 
 if __name__ == "__main__":

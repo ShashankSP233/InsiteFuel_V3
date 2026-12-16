@@ -1302,6 +1302,28 @@ async function refreshShiftEquipment() {
   $("attachmentList").innerHTML = "";
   clearShiftProductionFields();
   renderShiftSummary(null);
+  renderCloseChecklist([]);
+}
+
+// What closing the open shift still needs, from the same rules the server
+// applies on close, so problems show before the Close button is pressed.
+function renderCloseChecklist(checks) {
+  const el = $("closeChecklist");
+  if (!el) return;
+  el.classList.toggle("hidden", !checks.length);
+  if (!checks.length) {
+    el.innerHTML = "";
+    return;
+  }
+  const missing = checks.filter((c) => !c.ok).length;
+  el.innerHTML = `<div class="close-checklist-head">${missing
+    ? `Before closing: ${missing} item${missing === 1 ? "" : "s"} to complete`
+    : "Ready to close"}</div>
+    <ul>${checks.map((c) => `<li class="${c.ok ? "is-ok" : "is-missing"}">
+      <span class="close-check-mark" aria-hidden="true">${c.ok ? "✓" : "!"}</span>
+      <span><strong>${esc(c.label)}</strong>${c.detail ? ` <span class="muted">${esc(c.detail)}</span>` : ""}</span>
+      <span class="sr-only">${c.ok ? "done" : "missing"}</span>
+    </li>`).join("")}</ul>`;
 }
 async function loadShiftReport() {
   try {
@@ -1349,6 +1371,7 @@ async function loadShiftReport() {
     );
 
     renderShiftSummary(activeShift, b);
+    renderCloseChecklist(r.close_checks || []);
 
     const reversedIds = reversedLedgerIds(transactions);
     const eventRows = transactions.map((t) => {
@@ -1977,6 +2000,9 @@ async function closeShift() {
     await loadShiftReport();
   } catch (e) {
     message(e.message, "error");
+    // Something may have changed elsewhere (a sounding added on another
+    // screen); refresh the checklist so it matches what the server said.
+    if (activeShift) await loadShiftReport();
   }
 }
 

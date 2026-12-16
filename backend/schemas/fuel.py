@@ -141,7 +141,17 @@ class ShiftOpenRequest(BaseModel):
     shift_date: date
     shift_name: str
 
+class CloseCheckResponse(BaseModel):
+    key: str
+    label: str
+    ok: bool
+    detail: str | None = None
+    message: str | None = None
+    waivable: bool = False
+
 class ShiftReportResponse(BaseModel):
     shift: ShiftResponse
     balance: ShiftBalanceResponse
     transactions: list[FuelTransactionResponse]
+    # What closing the shift still needs; empty unless the shift is OPEN.
+    close_checks: list[CloseCheckResponse] = []

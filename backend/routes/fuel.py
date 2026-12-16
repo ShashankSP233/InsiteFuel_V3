@@ -590,6 +590,11 @@ def get_shift_report(
                 **balance,
             ),
             transactions=transaction_responses,
+            close_checks=(
+                FuelService.close_checks(db, shift, balance["closing_fuel"])
+                if shift.status == ShiftStatus.OPEN
+                else []
+            ),
         )
 
     except ValueError as exc:

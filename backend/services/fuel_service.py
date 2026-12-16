@@ -1074,6 +1074,111 @@ class FuelService:
         return shift
 
     @staticmethod
+    def close_checks(db: Session, shift: Shift, closing_fuel) -> list[dict]:
+        """
+        What closing ``shift`` requires, in the order ``close_shift`` checks it.
+
+        Used both to enforce the rules and to show the shift screen's close
+        checklist, so the two cannot drift apart. Each item has ``key``,
+        ``label``, ``ok``, ``detail``, ``message`` (the error close_shift
+        raises when it is not met) and ``waivable`` (the IoT auto-close may
+        skip it, because a person has to supply the data).
+
+        - Vessels whose type needs dredging data: advancement and dredging
+          hours must be entered.
+        - Every shift needs at least one sounding.
+        - The closing balance cannot be negative.
+        - Approved transfers on the shift (either side) need a transfer note.
+          Pending transfers do not block closing; if one is approved later,
+          the closed shift is updated and later shifts are reconciled, with
+          an audit trail.
+        """
+        checks: list[dict] = []
+
+        def add(key, label, ok, message, detail=None, waivable=False):
+            checks.append({
+                "key": key,
+                "label": label,
+                "ok": bool(ok),
+                "detail": detail,
+                "message": None if ok else message,
+                "waivable": waivable,
+            })
+
+        vessel = db.get(Vessel, shift.vessel_id)
+        if vessel is not None and requires_dredging_data(db, vessel.vessel_type):
+            add(
+                "advancement",
+                "Advancement entered",
+                shift.advancement_m is not None,
+                f"Shift cannot be closed: advancement is required for {vessel.vessel_type} vessels.",
+                detail=f"Required for {vessel.vessel_type} vessels.",
+                waivable=True,
+            )
+            add(
+                "dredging_hours",
+                "Dredging hours entered",
+                shift.dredging_hours is not None,
+                f"Shift cannot be closed: dredging hours are required for {vessel.vessel_type} vessels.",
+                detail=f"Required for {vessel.vessel_type} vessels.",
+                waivable=True,
+            )
+
+        sounding_count = db.scalar(
+            select(func.count(Sounding.id))
+            .where(Sounding.shift_id == shift.id)
+        ) or 0
+        add(
+            "sounding",
+            "At least one sounding",
+            sounding_count >= 1,
+            "Shift cannot be closed without at least one sounding.",
+            detail=f"{sounding_count} recorded." if sounding_count else "None recorded yet.",
+            waivable=True,
+        )
+
+        add(
+            "closing_fuel",
+            "Closing fuel is not negative",
+            closing_fuel is not None and closing_fuel >= 0,
+            "Shift cannot be closed with negative closing fuel.",
+        )
+
+        approved_ids = db.scalars(
+            select(FuelTransfer.id)
+            .where(
+                FuelTransfer.status == TransferStatus.APPROVED.value,
+                or_(
+                    FuelTransfer.from_shift_id == shift.id,
+                    FuelTransfer.to_shift_id == shift.id,
+                ),
+            )
+            .order_by(FuelTransfer.id)
+        ).all()
+        if approved_ids:
+            with_notes = set(db.scalars(
+                select(TransferAttachment.transfer_id)
+                .where(TransferAttachment.transfer_id.in_(approved_ids))
+            ).all())
+            missing = [transfer_id for transfer_id in approved_ids if transfer_id not in with_notes]
+            add(
+                "transfer_notes",
+                "Transfer notes on approved transfers",
+                not missing,
+                (
+                    f"Shift cannot be closed because approved "
+                    f"Transfer #{missing[0]} has no transfer note."
+                ) if missing else None,
+                detail=(
+                    "Missing on " + ", ".join(f"#{transfer_id}" for transfer_id in missing) + "."
+                    if missing
+                    else f"{len(approved_ids)} approved transfer(s), all with notes."
+                ),
+            )
+
+        return checks
+
+    @staticmethod
     def close_shift(
         db: Session,
         shift_id: int,
@@ -1111,37 +1216,6 @@ class FuelService:
         if reason is not None and not reason.strip():
             raise ValueError("Close reason is required.")
 
-        vessel = db.get(Vessel, shift.vessel_id)
-        if vessel is not None and requires_dredging_data(db, vessel.vessel_type):
-            if shift.advancement_m is None:
-                if not system_close:
-                    raise ValueError(
-                        f"Shift cannot be closed: advancement is required for {vessel.vessel_type} vessels."
-                    )
-                waived.append("advancement")
-            if shift.dredging_hours is None:
-                if not system_close:
-                    raise ValueError(
-                        f"Shift cannot be closed: dredging hours are required for {vessel.vessel_type} vessels."
-                    )
-                waived.append("dredging_hours")
-
-        # ---------------------------------------------------------
-        # Phase 4: every shift requires at least one sounding.
-        # ---------------------------------------------------------
-
-        sounding_count = db.scalar(
-            select(func.count(Sounding.id))
-            .where(Sounding.shift_id == shift.id)
-        ) or 0
-
-        if sounding_count < 1:
-            if not system_close:
-                raise ValueError(
-                    "Shift cannot be closed without at least one sounding."
-                )
-            waived.append("sounding")
-
         # Calculate the final balance from the ledger.
         FuelService.recalculate_shift(
             db,
@@ -1153,40 +1227,13 @@ class FuelService:
                 "Unable to calculate shift closing fuel."
             )
 
-        if shift.calculated_closing_fuel < 0:
-            raise ValueError(
-                "Shift cannot be closed with negative closing fuel."
-            )
-
-        # ---------------------------------------------------------
-        # Approved transfers on this shift (either side) need at least one
-        # transfer note. Pending transfers do not block closing; if one is
-        # approved later, the closed shift is updated and later shifts are
-        # reconciled, with an audit trail.
-        # ---------------------------------------------------------
-
-        completed_transfers = db.scalars(
-            select(FuelTransfer).where(
-                FuelTransfer.status == TransferStatus.APPROVED.value,
-                or_(
-                    FuelTransfer.from_shift_id == shift_id,
-                    FuelTransfer.to_shift_id == shift_id,
-                ),
-            )
-        ).all()
-
-        for transfer in completed_transfers:
-            transfer_note_count = db.scalar(
-                select(func.count(TransferAttachment.id)).where(
-                    TransferAttachment.transfer_id == transfer.id
-                )
-            ) or 0
-
-            if transfer_note_count < 1:
-                raise ValueError(
-                    f"Shift cannot be closed because approved "
-                    f"Transfer #{transfer.id} has no transfer note."
-                )
+        for check in FuelService.close_checks(db, shift, shift.calculated_closing_fuel):
+            if check["ok"]:
+                continue
+            if system_close and check["waivable"]:
+                waived.append(check["key"])
+                continue
+            raise ValueError(check["message"])
 
         # ---------------------------------------------------------
         # Close the shift
