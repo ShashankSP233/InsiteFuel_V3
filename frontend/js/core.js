@@ -318,6 +318,7 @@ function openDialog({
             field.min != null ? `min="${field.min}"` : "",
             field.step != null ? `step="${field.step}"` : "",
             field.maxlength ? `maxlength="${field.maxlength}"` : "",
+            field.autocomplete ? `autocomplete="${esc(field.autocomplete)}"` : "",
           ].join(" ");
           control = `<input id="${id}" name="${esc(field.name)}" type="${field.type || "text"}" value="${esc(value)}" placeholder="${esc(field.placeholder || "")}" ${extra}${required}>`;
         }
@@ -510,7 +511,9 @@ async function sendApi(path, options = {}) {
   };
   if (token()) headers.Authorization = `Bearer ${token()}`;
   const r = await fetch(path, { ...options, headers });
-  if (r.status === 401) {
+  // A 401 means the session is gone, except on sign-in itself, where it
+  // means a wrong username or password and the server's message is shown.
+  if (r.status === 401 && path !== "/api/auth/login") {
     sessionStorage.removeItem("insitefuel.session");
     showLogin();
     throw Error("Session expired. Please sign in again.");

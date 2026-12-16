@@ -3,7 +3,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from pwdlib import PasswordHash
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from backend.models.session import Session as UserSession
@@ -27,6 +27,31 @@ def verify_password(
         password,
         password_hash_value,
     )
+
+
+# Checked against when the username does not exist, so a wrong username
+# takes as long as a wrong password and cannot be told apart by timing.
+_UNKNOWN_USER_HASH = password_hash.hash(secrets.token_urlsafe(16))
+
+
+def check_credentials(db: Session, username: str, password: str) -> User | None:
+    """The active user these credentials belong to, or None."""
+    user = db.scalar(select(User).where(User.username == username.strip()))
+    if user is None:
+        verify_password(password, _UNKNOWN_USER_HASH)
+        return None
+    if not verify_password(password, user.password_hash) or not user.is_active:
+        return None
+    return user
+
+
+def purge_expired_sessions(db: Session) -> int:
+    """Delete sessions past their expiry. Returns how many were removed."""
+    result = db.execute(
+        delete(UserSession).where(UserSession.expires_at <= datetime.now(timezone.utc))
+    )
+    db.flush()
+    return result.rowcount or 0
 
 
 def hash_session_token(token: str) -> str:
@@ -130,3 +155,47 @@ def reset_password(
         },
         details="User password reset and existing sessions revoked.",
     )
+
+
+def change_own_password(
+    db: Session,
+    user: User,
+    current_session: UserSession,
+    current_password: str,
+    new_password: str,
+) -> int:
+    """
+    A signed-in user changes their own password.
+
+    The current password must be given. Every other session of the user is
+    signed out; the one making the change stays signed in. Returns how many
+    sessions were signed out.
+    """
+    if not verify_password(current_password, user.password_hash):
+        raise ValueError("Current password is incorrect.")
+    if len(new_password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+    if new_password == current_password:
+        raise ValueError("The new password must be different from the current one.")
+
+    user.password_hash = hash_password(new_password)
+    others = db.scalars(
+        select(UserSession).where(
+            UserSession.user_id == user.id,
+            UserSession.id != current_session.id,
+        )
+    ).all()
+    for other in others:
+        db.delete(other)
+    db.flush()
+
+    AuditService.log(
+        db=db,
+        user_id=user.id,
+        action="CHANGE_OWN_PASSWORD",
+        entity="users",
+        entity_id=user.id,
+        new_values={"other_sessions_signed_out": len(others)},
+        details="User changed their own password; their other sessions were signed out.",
+    )
+    return len(others)

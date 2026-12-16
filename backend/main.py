@@ -29,6 +29,7 @@ from backend.routes import reports
 from backend.routes.backup import router as backup_router
 
 from backend.database import SessionLocal
+from backend.services.auth_service import purge_expired_sessions
 from backend.services.bootstrap_service  import BootstrapService
 from backend.config import legacy_setting_names_in_use, settings
 from backend.routes.shift_attachments import router as shift_attachments_router
@@ -67,6 +68,10 @@ def bootstrap_database():
             )
         else:
             logger.info("InsiteFuel V3 database already initialized.")
+        removed = purge_expired_sessions(db)
+        db.commit()
+        if removed:
+            logger.info("Removed %s expired session(s).", removed)
 
     finally:
         db.close()
@@ -108,6 +113,20 @@ app = FastAPI(
     description="Fuel management backend rebuilt with Python/FastAPI.",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Headers that stop browsers guessing content types and framing the app.
+
+    nosniff matters most for uploaded files: a file is served with the type
+    recorded at upload and is never re-interpreted as a script or page.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
 
 
 @app.exception_handler(ValueError)

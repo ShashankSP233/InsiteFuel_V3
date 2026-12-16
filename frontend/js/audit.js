@@ -26,6 +26,7 @@ const AUDIT_CATEGORY_META = {
   files: { label: "File", tone: "" },
   masters: { label: "Setup", tone: "" },
   users: { label: "Users", tone: "yellow" },
+  access: { label: "Sign-in", tone: "" },
   iot: { label: "IoT", tone: "" },
   system: { label: "System", tone: "" },
   other: { label: "Other", tone: "" },
@@ -120,6 +121,7 @@ const AUDIT_HIDDEN_FIELDS = new Set([
   "reference_id", "reference_type", "ledger_transaction_created", "attachment_id",
   "transfer_id", "fuel_ledger_entries", "fuel_ledger_entries_added", "affects_balance",
   "password_reset", "active_sessions_revoked", "downstream_reconciled_count",
+  "declared_content_type",
 ]);
 
 const TX_TYPE_LABELS = {
@@ -349,6 +351,14 @@ function auditSentence(entry) {
     case "CREATE_USER": return `created the account ${b(target)} (${esc(ROLE_LABELS?.[n.role] || n.role || "")})`;
     case "UPDATE_USER": return `updated the account ${b(target)}`;
     case "RESET_USER_PASSWORD": return `reset the password for ${b(target)} and signed them out everywhere`;
+    case "CHANGE_OWN_PASSWORD": return n.other_sessions_signed_out
+      ? `changed their own password and was signed out on ${b(n.other_sessions_signed_out)} other device(s)`
+      : "changed their own password";
+    case "SIGN_IN": return `signed in${n.address ? ` from ${b(n.address)}` : ""}`;
+
+    // Backups
+    case "CREATE_BACKUP": return `made a backup ${b(n.filename || "")}`;
+    case "DOWNLOAD_BACKUP": return `downloaded the backup ${b(n.filename || "")}`;
 
     // IoT
     case "INGEST_IOT_PAYLOAD": return "created and filled a shift from IoT vendor data";
@@ -387,6 +397,14 @@ function auditActorName(entry) {
 
 function auditHeadline(entry) {
   const actor = `<b>${esc(auditActorName(entry))}</b>`;
+  if (entry.action === "SIGN_IN_FAILED" || entry.action === "SIGN_IN_LOCKED") {
+    // Nobody is signed in yet, so the attempted username stands in for the actor.
+    const n = entry.new_values || {};
+    const from = n.address ? ` from <b>${esc(n.address)}</b>` : "";
+    return entry.action === "SIGN_IN_LOCKED"
+      ? `Sign-ins as <b>${esc(n.username || "?")}</b> paused after repeated failures${from}`
+      : `Failed sign-in as <b>${esc(n.username || "?")}</b>${from}`;
+  }
   if (entry.action === "RECONCILE_DOWNSTREAM_SHIFT_FUEL") {
     const source = entry.refs?.[`shift:${entry.new_values?.source_shift_id}`];
     return `Fuel balance recalculated automatically after a change by ${actor}${source ? ` on <b>${esc(source)}</b>` : " on an earlier shift"}`;

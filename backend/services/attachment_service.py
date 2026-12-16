@@ -33,7 +33,33 @@ ALLOWED_CONTENT_TYPES = {
     "application/pdf",
 }
 
+# The stored file's extension, from the type its content shows.
+EXTENSION_FOR_TYPE = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "application/pdf": ".pdf",
+}
+
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+
+def detect_content_type(data: bytes) -> str | None:
+    """The file's type from its first bytes (its signature), or None.
+
+    The type the browser declared and the filename's extension are not
+    trusted: a renamed file is judged by what it actually is.
+    """
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    # PDF readers accept a little junk before the header; so do we.
+    if b"%PDF-" in data[:1024]:
+        return "application/pdf"
+    return None
 
 
 class AttachmentService:
@@ -51,12 +77,6 @@ class AttachmentService:
                 "Uploaded file must have a filename."
             )
 
-        if file.content_type not in ALLOWED_CONTENT_TYPES:
-            raise ValueError(
-                "Unsupported file type. "
-                "Only JPEG, PNG, WebP, PDF files are allowed."
-            )
-
         original_filename = Path(file.filename).name
 
         if not original_filename:
@@ -64,7 +84,9 @@ class AttachmentService:
                 "Invalid filename."
             )
 
-        file_bytes = file.file.read()
+        # Read one byte past the limit, so an oversized file is caught
+        # without reading all of it.
+        file_bytes = file.file.read(MAX_FILE_SIZE + 1)
 
         if not file_bytes:
             raise ValueError(
@@ -78,15 +100,19 @@ class AttachmentService:
                 "File size cannot exceed 10 MB."
             )
 
+        content_type = detect_content_type(file_bytes)
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            raise ValueError(
+                "Unsupported file type. "
+                "Only JPEG, PNG, WebP, PDF files are allowed."
+            )
+
         ATTACHMENT_STORAGE_DIR.mkdir(
             parents=True,
             exist_ok=True,
         )
 
-        stored_filename = (
-            f"{uuid4().hex}"
-            f"{Path(original_filename).suffix.lower()}"
-        )
+        stored_filename = f"{uuid4().hex}{EXTENSION_FOR_TYPE[content_type]}"
 
         storage_path = (
             ATTACHMENT_STORAGE_DIR
@@ -99,7 +125,7 @@ class AttachmentService:
             original_filename=original_filename,
             stored_filename=stored_filename,
             storage_path=str(_STORED_PATH_PREFIX / stored_filename),
-            content_type=file.content_type,
+            content_type=content_type,
             file_size=file_size,
             uploaded_by_user_id=uploaded_by_user_id,
         )
@@ -116,7 +142,8 @@ class AttachmentService:
             new_values={
                 "original_filename": original_filename,
                 "stored_filename": stored_filename,
-                "content_type": file.content_type,
+                "content_type": content_type,
+                "declared_content_type": file.content_type,
                 "file_size": file_size,
             },
         )

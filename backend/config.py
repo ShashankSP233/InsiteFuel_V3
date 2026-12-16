@@ -53,6 +53,22 @@ class Settings(BaseSettings):
     # they have always been, wherever the server is started from.
     storage_dir: Path = PROJECT_ROOT / "storage"
 
+    # The pg_dump program used for backups: a full path if it is not on PATH,
+    # e.g. C:/Program Files/PostgreSQL/18/bin/pg_dump.exe
+    pg_dump_path: str = "pg_dump"
+    # Keep this many of the newest backups; older ones are deleted after each
+    # new backup. 0 keeps every backup.
+    backup_keep: int = Field(30, ge=0)
+
+    # Sign-in throttling. After this many failed sign-ins for one username
+    # within the window, that username is refused until the window passes.
+    # One client address may fail this many times over (several users often
+    # share a site's address). Counted in memory: a restart clears it, and
+    # it assumes one server process, which is how the app is run.
+    login_max_failures: int = Field(5, ge=1)
+    login_address_failure_factor: int = Field(5, ge=1)
+    login_window_minutes: int = Field(15, ge=1)
+
     bootstrap_admin_username: str = "admin"
     bootstrap_admin_password: str = "ChangeMe@2026!"
     bootstrap_admin_name: str = "System Administrator"

@@ -131,13 +131,23 @@ AUDIT_CATEGORIES: dict[str, tuple[str, ...]] = {
         "CREATE_USER",
         "UPDATE_USER",
         "RESET_USER_PASSWORD",
+        "CHANGE_OWN_PASSWORD",
     ),
     "iot": (
         "INGEST_IOT_PAYLOAD",
         "SET_VESSEL_IOT_MAPPING",
         "SET_EQUIPMENT_IOT_MAPPING",
     ),
+    # Sign-ins are left out of "All activity" (see list_audit_logs): every
+    # shift starts with some, and they would bury the changes.
+    "access": (
+        "SIGN_IN",
+        "SIGN_IN_FAILED",
+        "SIGN_IN_LOCKED",
+    ),
     "system": (
+        "CREATE_BACKUP",
+        "DOWNLOAD_BACKUP",
         "BOOTSTRAP_ADMIN",
         "BOOTSTRAP_PROJECT",
         "BOOTSTRAP_VESSEL",
@@ -334,6 +344,8 @@ def build_audit_query(
     if user_id is not None:
         query = query.where(AuditLog.user_id == user_id)
 
+    if not category and not action:
+        query = query.where(AuditLog.action.not_in(AUDIT_CATEGORIES["access"]))
     if category:
         if category == "corrections":
             query = query.where(AuditLog.action.in_(CORRECTION_ACTIONS))

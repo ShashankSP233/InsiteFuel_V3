@@ -30,6 +30,39 @@ async function logout() {
   }
 }
 
+async function changeOwnPassword() {
+  closeNavMenus();
+  const values = await openDialog({
+    title: "Change your password",
+    message: "You stay signed in here; you will be signed out anywhere else you are signed in.",
+    confirmLabel: "Change password",
+    fields: [
+      { name: "current", label: "Current password", type: "password", required: true, autocomplete: "current-password" },
+      {
+        name: "next", label: "New password", type: "password", required: true, autocomplete: "new-password",
+        help: "At least 8 characters.",
+        validate: (value, all) => value.length < 8
+          ? "Use at least 8 characters."
+          : value === all.current ? "Choose a password different from the current one." : "",
+      },
+      {
+        name: "repeat", label: "Repeat new password", type: "password", required: true, autocomplete: "new-password",
+        validate: (value, all) => (value !== all.next ? "The two new passwords do not match." : ""),
+      },
+    ],
+  });
+  if (!values) return;
+  try {
+    const r = await api("/api/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: values.current, new_password: values.next }),
+    });
+    message(r.message, "success");
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
 function updateOpeningFuelPermission() {
   const openingFuel = $("openingFuel");
 
