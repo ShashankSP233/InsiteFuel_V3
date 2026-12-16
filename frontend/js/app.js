@@ -1037,8 +1037,15 @@ async function establishInitialOpening() {
       throw Error("Select a vessel before setting its initial opening fuel.");
     }
     const rawOpeningFuel = await uiPrompt(
-      "Initial opening fuel (L):",
-      $("openingFuel").value || "0",
+      "Opening fuel (L)",
+      $("openingFuel").value || "",
+      {
+        title: `Set starting fuel for ${vesselNameById($("shiftVessel").value)}`,
+        type: "number",
+        required: true,
+        confirmLabel: "Set starting fuel",
+        help: `Creates the first-ever Morning shift on ${$("shiftDate").value || "the selected date"}. Every later shift carries its balance forward from this figure.`,
+      },
     );
 
     if (rawOpeningFuel === null) return;
@@ -1102,12 +1109,16 @@ const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 // an impact preview), so the operator forms are locked with an explanation.
 function applyShiftLock(shift) {
   const locked = Boolean(shift && shift.status === "OPEN" && shift.has_later_shift);
+  const closed = Boolean(shift && shift.status === "CLOSED");
+  const disableEntry = locked || closed;
   const banner = $("shiftLockBanner");
+  $("closeShiftButton")?.classList.toggle("hidden", closed);
+  $("shiftClosedNote")?.classList.toggle("hidden", !closed);
   ["receiptCard", "engineCard"].forEach((id) => {
     const card = $(id);
-    card.classList.toggle("is-locked", locked);
+    card.classList.toggle("is-locked", disableEntry);
     card.querySelectorAll("input, select, textarea, button").forEach((el) => {
-      if (locked) {
+      if (disableEntry) {
         el.dataset.lockDisabled = "1";
         el.disabled = true;
       } else if (el.dataset.lockDisabled) {
@@ -1116,10 +1127,20 @@ function applyShiftLock(shift) {
       }
     });
   });
-  $("changeOpeningFuelButton").disabled = locked;
-  banner.classList.toggle("hidden", !locked);
-  if (!locked) {
+  $("changeOpeningFuelButton").disabled = disableEntry;
+  banner.classList.toggle("hidden", !disableEntry);
+  if (!disableEntry) {
     banner.innerHTML = "";
+    return;
+  }
+  if (closed) {
+    banner.innerHTML = `${LOCK_ICON}<div>
+      <strong>This shift is closed</strong>
+      Its fuel entries can no longer be changed here.
+      ${isAdmin()
+        ? `To correct something, reopen it from <button type="button" class="btn-link" onclick="openShiftInManagement(${shift.id})">Shift management</button>.`
+        : "If something needs correcting, ask an administrator to reopen it."}
+    </div>`;
     return;
   }
   const next = shift.next_shift_label ? ` (next: ${esc(shift.next_shift_label)})` : "";
@@ -1218,7 +1239,16 @@ async function loadShiftReport() {
           t.adjustment_direction === "IN" ? "Adjustment In" : "Adjustment Out";
       }
 
-      const type = String(t.transaction_type || "").replaceAll("_", " ");
+      // Corrections and voids leave reversal rows; say so instead of
+      // showing them as ordinary transfers.
+      const ledgerNote = {
+        TRANSFER_VOID_REVERSAL: "Reversal · transfer voided",
+        TRANSFER_CORRECTION_REVERSAL: "Reversal · transfer corrected",
+        TRANSFER_CORRECTION: "Corrected entry",
+        BALANCE_NEUTRAL_TRANSFER: "Report only · balance unchanged",
+      }[t.reference_type];
+      if (ledgerNote) details = `${details} · ${ledgerNote}`;
+      const type = TX_TYPE_LABELS[t.transaction_type] || humanizeKey(t.transaction_type);
       const isEngineEvent = t.transaction_type === "ENGINE_CONSUMPTION" && t.reference_type === "ENGINE_EVENT";
       const operatorRemark = isEngineEvent
         ? engineEventById.get(Number(t.reference_id))?.remarks

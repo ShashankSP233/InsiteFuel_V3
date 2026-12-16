@@ -306,6 +306,7 @@ def close_shift(
         shift = FuelService.close_shift(
             db=db,
             shift_id=shift_id,
+            closed_by_user_id=current_user.id,
         )
 
         db.commit()

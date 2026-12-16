@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InsiteFuel V3</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fbf'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='700' font-size='14' fill='white' text-anchor='middle'%3EIF%3C/text%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-4" />
+    <link rel="stylesheet" href="/ui/css/style.css?v=ui-refine-5" />
   </head>
 
   <body>
@@ -413,7 +413,9 @@
               class="table-wrap"
             ></div>
 
+            <div id="shiftClosedNote" class="muted mt8 hidden">This shift is closed.</div>
             <button
+              id="closeShiftButton"
               class="btn btn-warn mt8"
               onclick="closeShift()"
             >
@@ -1794,6 +1796,6 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="/ui/js/app.js?v=ui-refine-4"></script>
+    <script src="/ui/js/app.js?v=ui-refine-5"></script>
   </body>
 </html>
