@@ -86,28 +86,19 @@ def create_new_site(
         require_roles(UserRole.MANAGER)
     ),
 ):
-    try:
-        site = create_site(
-            db=db,
-            project_id=payload.project_id,
-            name=payload.name,
-            site_code=payload.site_code,
-            is_active=payload.is_active,
-            created_by_user_id=current_user.id,
-        )
+    site = create_site(
+        db=db,
+        project_id=payload.project_id,
+        name=payload.name,
+        site_code=payload.site_code,
+        is_active=payload.is_active,
+        created_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(site)
+    db.commit()
+    db.refresh(site)
 
-        return site
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return site
 
 
 @router.put(
@@ -133,26 +124,17 @@ def update_existing_site(
             detail="Site not found.",
         )
 
-    try:
-        site = update_site(
-            db,
-            site,
-            project_id=payload.project_id,
-            name=payload.name,
-            site_code=payload.site_code,
-            is_active=payload.is_active,
-            updated_by_user_id=current_user.id,
-        )
+    site = update_site(
+        db,
+        site,
+        project_id=payload.project_id,
+        name=payload.name,
+        site_code=payload.site_code,
+        is_active=payload.is_active,
+        updated_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(site)
+    db.commit()
+    db.refresh(site)
 
-        return site
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return site

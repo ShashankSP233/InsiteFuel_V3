@@ -83,31 +83,22 @@ def create_new_project(
         )
     ),
 ):
-    try:
-        project = create_project(
-            db=db,
-            name=payload.name,
-            code=payload.code,
-            description=payload.description,
-            created_by_user_id=current_user.id,
-        )
+    project = create_project(
+        db=db,
+        name=payload.name,
+        code=payload.code,
+        description=payload.description,
+        created_by_user_id=current_user.id,
+    )
 
-        if current_user.role != UserRole.ADMIN.value:
-            current_user.projects.append(project)
-            db.info["project_scope_ids"] = [*current_user.project_ids]
+    if current_user.role != UserRole.ADMIN.value:
+        current_user.projects.append(project)
+        db.info["project_scope_ids"] = [*current_user.project_ids]
 
-        db.commit()
-        db.refresh(project)
+    db.commit()
+    db.refresh(project)
 
-        return project
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return project
 
 
 @router.patch(
@@ -135,27 +126,18 @@ def update_existing_project(
             detail="Project not found.",
         )
 
-    try:
-        project = update_project(
-            db,
-            project,
-            name=payload.name,
-            code=payload.code,
-            description=payload.description,
-            is_active=payload.is_active,
-            updated_by_user_id=current_user.id,
+    project = update_project(
+        db,
+        project,
+        name=payload.name,
+        code=payload.code,
+        description=payload.description,
+        is_active=payload.is_active,
+        updated_by_user_id=current_user.id,
             
-        )
+    )
 
-        db.commit()
-        db.refresh(project)
+    db.commit()
+    db.refresh(project)
 
-        return project
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return project

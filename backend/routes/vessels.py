@@ -85,33 +85,24 @@ def create_new_vessel(
         require_roles(UserRole.MANAGER)
     ),
 ):
-    try:
-        vessel = create_vessel(
-            db=db,
-            project_id=payload.project_id,
-            site_id=payload.site_id,
-            name=payload.name,
-            code=payload.code,
-            vessel_type=payload.vessel_type,
-            is_active=payload.is_active,
-            fuel_threshold_litres=(
-                payload.fuel_threshold_litres
-            ),
-            created_by_user_id=current_user.id,
-        )
+    vessel = create_vessel(
+        db=db,
+        project_id=payload.project_id,
+        site_id=payload.site_id,
+        name=payload.name,
+        code=payload.code,
+        vessel_type=payload.vessel_type,
+        is_active=payload.is_active,
+        fuel_threshold_litres=(
+            payload.fuel_threshold_litres
+        ),
+        created_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(vessel)
+    db.commit()
+    db.refresh(vessel)
 
-        return vessel
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return vessel
 
 
 @router.patch(
@@ -137,34 +128,25 @@ def update_existing_vessel(
             detail="Vessel not found.",
         )
 
-    try:
-        vessel = update_vessel(
-            db,
-            vessel,
-            project_id=payload.project_id,
-            site_id=payload.site_id,
-            name=payload.name,
-            code=payload.code,
-            vessel_type=payload.vessel_type,
-            is_active=payload.is_active,
-            fuel_threshold_litres=(
-                payload.fuel_threshold_litres
-            ),
-            updated_by_user_id=current_user.id,
-        )
+    vessel = update_vessel(
+        db,
+        vessel,
+        project_id=payload.project_id,
+        site_id=payload.site_id,
+        name=payload.name,
+        code=payload.code,
+        vessel_type=payload.vessel_type,
+        is_active=payload.is_active,
+        fuel_threshold_litres=(
+            payload.fuel_threshold_litres
+        ),
+        updated_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(vessel)
+    db.commit()
+    db.refresh(vessel)
 
-        return vessel
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return vessel
 
 
 @router.put(
@@ -196,23 +178,14 @@ def update_vessel_threshold(
             detail="fuel_threshold_litres is required.",
         )
 
-    try:
-        vessel = update_fuel_threshold(
-            db,
-            vessel,
-            payload.fuel_threshold_litres,
-            updated_by_user_id=current_user.id,
-        )
+    vessel = update_fuel_threshold(
+        db,
+        vessel,
+        payload.fuel_threshold_litres,
+        updated_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(vessel)
+    db.commit()
+    db.refresh(vessel)
 
-        return vessel
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return vessel

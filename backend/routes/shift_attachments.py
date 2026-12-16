@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -40,33 +40,25 @@ def attach_to_shift(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        link = ShiftAttachmentService.attach(
-            db=db,
-            shift_id=shift_id,
-            attachment_id=payload.attachment_id,
-            attachment_type=payload.attachment_type,
-            created_by_user_id=current_user.id,
-        )
+    link = ShiftAttachmentService.attach(
+        db=db,
+        shift_id=shift_id,
+        attachment_id=payload.attachment_id,
+        attachment_type=payload.attachment_type,
+        created_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(link)
+    db.commit()
+    db.refresh(link)
 
-        return {
-            "id": link.id,
-            "shift_id": link.shift_id,
-            "attachment_id": link.attachment_id,
-            "attachment_type": link.attachment_type,
-            "created_by_user_id": link.created_by_user_id,
-            "created_at": link.created_at,
-        }
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return {
+        "id": link.id,
+        "shift_id": link.shift_id,
+        "attachment_id": link.attachment_id,
+        "attachment_type": link.attachment_type,
+        "created_by_user_id": link.created_by_user_id,
+        "created_at": link.created_at,
+    }
 
 
 @router.get(
@@ -95,19 +87,12 @@ def remove_shift_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        ShiftAttachmentService.remove_link(
-            db=db,
-            shift_id=shift_id,
-            link_id=link_id,
-            removed_by_user_id=current_user.id,
-            reason=payload.reason,
-        )
-        db.commit()
-        return {"removed": True, "link_id": link_id}
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    ShiftAttachmentService.remove_link(
+        db=db,
+        shift_id=shift_id,
+        link_id=link_id,
+        removed_by_user_id=current_user.id,
+        reason=payload.reason,
+    )
+    db.commit()
+    return {"removed": True, "link_id": link_id}

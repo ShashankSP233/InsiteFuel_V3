@@ -30,31 +30,23 @@ async def upload_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        attachment = AttachmentService.create_attachment(
-            db=db,
-            file=file,
-            uploaded_by_user_id=current_user.id,
-        )
+    attachment = AttachmentService.create_attachment(
+        db=db,
+        file=file,
+        uploaded_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(attachment)
+    db.commit()
+    db.refresh(attachment)
 
-        return {
-            "id": attachment.id,
-            "original_filename": attachment.original_filename,
-            "content_type": attachment.content_type,
-            "file_size": attachment.file_size,
-            "uploaded_by_user_id": attachment.uploaded_by_user_id,
-            "created_at": attachment.created_at,
-        }
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return {
+        "id": attachment.id,
+        "original_filename": attachment.original_filename,
+        "content_type": attachment.content_type,
+        "file_size": attachment.file_size,
+        "uploaded_by_user_id": attachment.uploaded_by_user_id,
+        "created_at": attachment.created_at,
+    }
 
 
 @router.get(
@@ -133,25 +125,17 @@ def delete_attachment(
             detail="Attachment not found.",
         )
 
-    try:
-        storage_path = AttachmentService.delete_attachment(
-            db=db,
-            attachment=attachment,
-            deleted_by_user_id=current_user.id,
-        )
+    storage_path = AttachmentService.delete_attachment(
+        db=db,
+        attachment=attachment,
+        deleted_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        storage_path.unlink(missing_ok=True)
+    db.commit()
+    storage_path.unlink(missing_ok=True)
 
-        return {
-            "message": "Attachment deleted successfully.",
-        }
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return {
+        "message": "Attachment deleted successfully.",
+    }
 
     

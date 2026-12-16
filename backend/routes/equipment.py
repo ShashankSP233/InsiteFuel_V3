@@ -75,28 +75,19 @@ def create_new_equipment(
         require_roles(UserRole.MANAGER)
     ),
 ):
-    try:
-        equipment = create_equipment(
-            db=db,
-            vessel_id=payload.vessel_id,
-            name=payload.name,
-            equipment_type=payload.equipment_type,
-            code=payload.code,
-            created_by_user_id=current_user.id
-        )
+    equipment = create_equipment(
+        db=db,
+        vessel_id=payload.vessel_id,
+        name=payload.name,
+        equipment_type=payload.equipment_type,
+        code=payload.code,
+        created_by_user_id=current_user.id
+    )
 
-        db.commit()
-        db.refresh(equipment)
+    db.commit()
+    db.refresh(equipment)
 
-        return equipment
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return equipment
 
 
 @router.patch(
@@ -122,27 +113,18 @@ def update_existing_equipment(
             detail="Equipment not found.",
         )
 
-    try:
-        equipment = update_equipment(
-            db,
-            equipment,
-            vessel_id=payload.vessel_id,
-            name=payload.name,
-            equipment_type=payload.equipment_type,
-            code=payload.code,
-            is_active=payload.is_active,
-            updated_by_user_id=current_user.id
-        )
+    equipment = update_equipment(
+        db,
+        equipment,
+        vessel_id=payload.vessel_id,
+        name=payload.name,
+        equipment_type=payload.equipment_type,
+        code=payload.code,
+        is_active=payload.is_active,
+        updated_by_user_id=current_user.id
+    )
 
-        db.commit()
-        db.refresh(equipment)
+    db.commit()
+    db.refresh(equipment)
 
-        return equipment
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return equipment

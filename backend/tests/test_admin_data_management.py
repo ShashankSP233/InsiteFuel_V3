@@ -230,13 +230,13 @@ class AdminDataManagementTests(unittest.TestCase):
             "list_production",
             return_value=[SimpleNamespace(id=13)],
         ), patch.object(ProductionService, "create_production") as create:
-            with self.assertRaises(HTTPException) as error:
+            # A business-rule refusal; the app-wide handler returns it as a 400.
+            with self.assertRaises(ValueError):
                 admin_create_production(
                     data,
                     db=Mock(),
                     current_user=SimpleNamespace(id=1, role=UserRole.ADMIN.value),
                 )
-        self.assertEqual(error.exception.status_code, 400)
         create.assert_not_called()
 
     def test_production_update_rejects_invalid_associations_and_reason(self):
@@ -473,7 +473,7 @@ class AdminDataManagementTests(unittest.TestCase):
             reason="Correct adjustment",
         )
 
-    def test_rejected_receipt_route_rolls_back_without_commit(self):
+    def test_rejected_receipt_route_does_not_commit(self):
         db = Mock()
         data = AdminReceiptCorrection(
             quantity=Decimal("10"),
@@ -484,15 +484,15 @@ class AdminDataManagementTests(unittest.TestCase):
             "correct_admin_receipt",
             side_effect=ValueError("later shifts exist"),
         ):
-            with self.assertRaises(HTTPException) as error:
+            # The refusal reaches the app-wide handler (a 400); the request's
+            # session is closed without a commit, which discards the change.
+            with self.assertRaises(ValueError):
                 admin_correct_receipt(
                     61,
                     data,
                     db=db,
                     current_user=SimpleNamespace(id=1, role=UserRole.ADMIN.value),
                 )
-        self.assertEqual(error.exception.status_code, 400)
-        db.rollback.assert_called_once()
         db.commit.assert_not_called()
 
     def test_approved_transfer_correction_reverses_both_sides(self):

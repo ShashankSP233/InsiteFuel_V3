@@ -34,25 +34,17 @@ def create_sounding(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        sounding = SoundingService.create_sounding(
-            db=db,
-            shift_id=shift_id,
-            attachment_id=attachment_id,
-            submitted_by_user_id=current_user.id,
-        )
+    sounding = SoundingService.create_sounding(
+        db=db,
+        shift_id=shift_id,
+        attachment_id=attachment_id,
+        submitted_by_user_id=current_user.id,
+    )
 
-        db.commit()
-        db.refresh(sounding)
+    db.commit()
+    db.refresh(sounding)
 
-        return sounding
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        )
+    return sounding
 
 
 @router.post(
@@ -66,19 +58,15 @@ def admin_create_sounding(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        sounding = SoundingService.create_sounding(
-            db=db,
-            shift_id=shift_id,
-            attachment_id=data.attachment_id,
-            submitted_by_user_id=current_user.id,
-        )
-        db.commit()
-        db.refresh(sounding)
-        return sounding
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc))
+    sounding = SoundingService.create_sounding(
+        db=db,
+        shift_id=shift_id,
+        attachment_id=data.attachment_id,
+        submitted_by_user_id=current_user.id,
+    )
+    db.commit()
+    db.refresh(sounding)
+    return sounding
 
 
 def _ensure_can_correct_sounding(db: Session, user: User, sounding_id: int) -> None:
@@ -102,22 +90,18 @@ def admin_update_sounding(
     current_user: User = Depends(get_current_user),
 ):
     """Replace a sounding photo: any sounding for admins, own soundings otherwise."""
-    try:
-        _ensure_can_correct_sounding(db, current_user, sounding_id)
-        sounding = SoundingService.update_sounding_attachment(
-            db=db,
-            sounding_id=sounding_id,
-            shift_id=shift_id,
-            attachment_id=data.attachment_id,
-            corrected_by_user_id=current_user.id,
-            reason=data.reason,
-        )
-        db.commit()
-        db.refresh(sounding)
-        return sounding
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc))
+    _ensure_can_correct_sounding(db, current_user, sounding_id)
+    sounding = SoundingService.update_sounding_attachment(
+        db=db,
+        sounding_id=sounding_id,
+        shift_id=shift_id,
+        attachment_id=data.attachment_id,
+        corrected_by_user_id=current_user.id,
+        reason=data.reason,
+    )
+    db.commit()
+    db.refresh(sounding)
+    return sounding
 
 
 @router.delete("/admin/{shift_id}/{sounding_id}", response_model=dict)
@@ -130,20 +114,16 @@ def admin_delete_sounding(
     current_user: User = Depends(get_current_user),
 ):
     """Delete a sounding: any sounding for admins, own soundings otherwise."""
-    try:
-        _ensure_can_correct_sounding(db, current_user, sounding_id)
-        SoundingService.delete_sounding(
-            db=db,
-            sounding_id=sounding_id,
-            shift_id=shift_id,
-            deleted_by_user_id=current_user.id,
-            reason=data.reason,
-        )
-        db.commit()
-        return {"deleted": True, "sounding_id": sounding_id}
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc))
+    _ensure_can_correct_sounding(db, current_user, sounding_id)
+    SoundingService.delete_sounding(
+        db=db,
+        sounding_id=sounding_id,
+        shift_id=shift_id,
+        deleted_by_user_id=current_user.id,
+        reason=data.reason,
+    )
+    db.commit()
+    return {"deleted": True, "sounding_id": sounding_id}
 
 
 @router.get(

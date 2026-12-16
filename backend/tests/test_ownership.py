@@ -2,7 +2,6 @@
 import unittest
 from datetime import datetime
 
-from fastapi import HTTPException
 
 from backend.models.equipment import Equipment
 from backend.routes.engine import admin_delete_engine_event
@@ -40,16 +39,16 @@ class OwnEntryCorrectionTest(SqliteTestCase):
         self.assertEqual(corrected.quantity, dec(90))
 
     def test_other_operator_cannot_correct_it(self):
-        with self.assertRaises(HTTPException) as caught:
+        with self.assertRaises(ValueError) as caught:
             self._correct_receipt(self.other)
-        self.assertIn("you entered yourself", caught.exception.detail)
+        self.assertIn("you entered yourself", str(caught.exception))
 
     def test_owner_cannot_correct_after_shift_closes(self):
         self.shift.status = "CLOSED"
         self.db.commit()
-        with self.assertRaises(HTTPException) as caught:
+        with self.assertRaises(ValueError) as caught:
             self._correct_receipt(self.owner)
-        self.assertIn("closed", caught.exception.detail)
+        self.assertIn("closed", str(caught.exception))
 
     def test_owner_cannot_correct_when_later_shifts_exist(self):
         self.shift.status = "CLOSED"
@@ -58,9 +57,9 @@ class OwnEntryCorrectionTest(SqliteTestCase):
         FuelService.get_or_create_shift(self.db, self.vessel, DAY, "EVENING", self.admin.id)
         self.shift.status = "OPEN"
         self.db.commit()
-        with self.assertRaises(HTTPException) as caught:
+        with self.assertRaises(ValueError) as caught:
             self._correct_receipt(self.owner)
-        self.assertIn("Later shifts exist", caught.exception.detail)
+        self.assertIn("Later shifts exist", str(caught.exception))
 
     def test_admin_corrects_anyones_receipt(self):
         corrected = self._correct_receipt(self.admin, quantity=80)
@@ -76,7 +75,7 @@ class OwnEntryCorrectionTest(SqliteTestCase):
         )
         self.db.commit()
 
-        with self.assertRaises(HTTPException):
+        with self.assertRaises(ValueError):
             admin_delete_engine_event(
                 self.shift.id, event.id, EngineEventDeleteRequest(reason="Duplicate"),
                 db=self.db, current_user=self.other,

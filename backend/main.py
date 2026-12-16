@@ -1,9 +1,12 @@
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
 # ROUTES IMPORTS
 from backend.routes.auth import router as auth_router
@@ -34,20 +37,17 @@ from backend.routes.site import router as site_router
 from backend.routes.iot import router as iot_router
 from backend.services.iot_service import IotService
 
+# Show the app's own INFO messages (startup, IoT auto-close) in the server
+# log next to uvicorn's; other libraries stay at WARNING.
+logging.basicConfig(format="%(levelname)s:     %(name)s: %(message)s")
+logging.getLogger("backend").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
-
-app = FastAPI(
-    title="InsiteFuel V3",
-    version="0.1.0",
-    description="Fuel management backend rebuilt with Python/FastAPI.",
-)
 
 # The browser UI is deliberately served from the same origin as the API.  This
 # keeps the session token handling simple and avoids a separate CORS setup.
 frontend_directory = Path(__file__).resolve().parent.parent / "frontend"
 
 
-@app.on_event("startup")
 def bootstrap_database():
     legacy = legacy_setting_names_in_use()
     if legacy:
@@ -61,13 +61,12 @@ def bootstrap_database():
 
     try:
         if BootstrapService.initialize(db):
-            print("InsiteFuel V3 initial bootstrap completed.")
-            print(
-                f"Initial administrator: "
-                f"{settings.bootstrap_admin_username}"
+            logger.info(
+                "InsiteFuel V3 initial bootstrap completed. Initial administrator: %s",
+                settings.bootstrap_admin_username,
             )
         else:
-            print("InsiteFuel V3 database already initialized.")
+            logger.info("InsiteFuel V3 database already initialized.")
 
     finally:
         db.close()
@@ -93,16 +92,37 @@ async def _iot_auto_close_loop() -> None:
         await asyncio.sleep(interval)
 
 
-@app.on_event("startup")
-async def start_iot_auto_close():
-    app.state.iot_auto_close_task = asyncio.create_task(_iot_auto_close_loop())
-
-
-@app.on_event("shutdown")
-async def stop_iot_auto_close():
-    task = getattr(app.state, "iot_auto_close_task", None)
-    if task is not None:
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    bootstrap_database()
+    task = asyncio.create_task(_iot_auto_close_loop())
+    try:
+        yield
+    finally:
         task.cancel()
+
+
+app = FastAPI(
+    title="InsiteFuel V3",
+    version="0.1.0",
+    description="Fuel management backend rebuilt with Python/FastAPI.",
+    lifespan=lifespan,
+)
+
+
+@app.exception_handler(ValueError)
+async def business_rule_error(request: Request, exc: ValueError):
+    """Services raise ValueError when a request breaks a business rule.
+
+    The message is written for the user, so it is returned as a 400. The
+    request's database session is closed afterwards, which discards any
+    uncommitted changes. A pydantic ValidationError is a ValueError too, but
+    one raised inside the app is a bug, not bad input, so it stays a 500.
+    """
+    if isinstance(exc, ValidationError):
+        logger.exception("Unexpected validation error", exc_info=exc)
+        return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
 app.include_router(auth_router)

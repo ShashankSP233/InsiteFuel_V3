@@ -33,31 +33,22 @@ def create_engine_event(
     db: Session = Depends(db_session),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        event = EngineService.create_engine_event(
-            db=db,
-            equipment_id=data.equipment_id,
-            shift_id=data.shift_id,
-            start_time=data.start_time,
-            stop_time=data.stop_time,
-            lph_rate=data.lph_rate,
-            created_by_user_id=current_user.id,
-            consumption=data.consumption,
-            remarks=data.remarks,
-        )
+    event = EngineService.create_engine_event(
+        db=db,
+        equipment_id=data.equipment_id,
+        shift_id=data.shift_id,
+        start_time=data.start_time,
+        stop_time=data.stop_time,
+        lph_rate=data.lph_rate,
+        created_by_user_id=current_user.id,
+        consumption=data.consumption,
+        remarks=data.remarks,
+    )
 
-        db.commit()
-        db.refresh(event)
+    db.commit()
+    db.refresh(event)
 
-        return event
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return event
 
 
 @router.post(
@@ -94,17 +85,10 @@ def admin_create_engine_event(
 
     if dry_run:
         return preview_response(db, action)
-    try:
-        event = action()
-        db.commit()
-        db.refresh(event)
-        return event
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    event = action()
+    db.commit()
+    db.refresh(event)
+    return event
 
 
 def _ensure_can_correct_event(db: Session, user: User, event_id: int) -> None:
@@ -149,17 +133,10 @@ def admin_update_engine_event(
 
     if dry_run:
         return preview_response(db, action)
-    try:
-        event = action()
-        db.commit()
-        db.refresh(event)
-        return event
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    event = action()
+    db.commit()
+    db.refresh(event)
+    return event
 
 
 @router.delete(
@@ -188,16 +165,9 @@ def admin_delete_engine_event(
 
     if dry_run:
         return preview_response(db, action)
-    try:
-        action()
-        db.commit()
-        return {"deleted": True, "event_id": event_id}
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    action()
+    db.commit()
+    return {"deleted": True, "event_id": event_id}
 
 @router.get(
     "/events",

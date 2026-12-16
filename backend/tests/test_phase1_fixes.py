@@ -143,5 +143,35 @@ class AttachmentDeleteTest(SqliteTestCase):
         self.assertIsNone(self.db.get(Attachment, self.attachment.id))
 
 
+
+
+class BusinessRuleErrorHandlerTest(unittest.TestCase):
+    def test_value_error_becomes_a_400_with_its_message(self):
+        import asyncio
+        import json
+
+        from backend.main import business_rule_error
+
+        response = asyncio.run(business_rule_error(None, ValueError("Shift is closed.")))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.body), {"detail": "Shift is closed."})
+
+    def test_internal_validation_error_stays_a_500(self):
+        import asyncio
+
+        from pydantic import BaseModel, ValidationError
+
+        from backend.main import business_rule_error
+
+        class Model(BaseModel):
+            quantity: int
+
+        try:
+            Model(quantity="lots")
+        except ValidationError as exc:
+            response = asyncio.run(business_rule_error(None, exc))
+        self.assertEqual(response.status_code, 500)
+
+
 if __name__ == "__main__":
     unittest.main()

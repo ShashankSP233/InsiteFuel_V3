@@ -41,18 +41,14 @@ def add_vessel_type(
     db: Session = Depends(db_session),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        row = create_vessel_type(
-            db,
-            name=payload.name,
-            requires_dredging_data=payload.requires_dredging_data,
-            created_by_user_id=current_user.id,
-        )
-        db.commit()
-        return _response(db, row)
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    row = create_vessel_type(
+        db,
+        name=payload.name,
+        requires_dredging_data=payload.requires_dredging_data,
+        created_by_user_id=current_user.id,
+    )
+    db.commit()
+    return _response(db, row)
 
 
 @router.put("/{vessel_type_id}", response_model=VesselTypeResponse)

@@ -50,23 +50,19 @@ def record_balance_neutral_transfer_ledger(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
-    try:
-        entries = TransferService.record_balance_neutral_ledger(
-            db,
-            transfer_id=transfer_id,
-            recorded_by_user_id=current_user.id,
-            reason=data.reason,
-        )
-        db.commit()
-        return {
-            "transfer_id": transfer_id,
-            "created": len(entries),
-            "transaction_ids": [entry.id for entry in entries],
-            "balances_changed": False,
-        }
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    entries = TransferService.record_balance_neutral_ledger(
+        db,
+        transfer_id=transfer_id,
+        recorded_by_user_id=current_user.id,
+        reason=data.reason,
+    )
+    db.commit()
+    return {
+        "transfer_id": transfer_id,
+        "created": len(entries),
+        "transaction_ids": [entry.id for entry in entries],
+        "balances_changed": False,
+    }
 
 
 @router.post(
@@ -79,29 +75,21 @@ def initiate_transfer(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        transfer = TransferService.initiate_transfer(
-            db=db,
-            from_vessel_id=data.from_vessel_id,
-            from_shift_id=data.from_shift_id,
-            to_vessel_id=data.to_vessel_id,
-            to_shift_id=data.to_shift_id,
-            initiated_quantity=data.initiated_quantity,
-            initiated_by_user_id=current_user.id,
-            notes=data.notes,
-        )
+    transfer = TransferService.initiate_transfer(
+        db=db,
+        from_vessel_id=data.from_vessel_id,
+        from_shift_id=data.from_shift_id,
+        to_vessel_id=data.to_vessel_id,
+        to_shift_id=data.to_shift_id,
+        initiated_quantity=data.initiated_quantity,
+        initiated_by_user_id=current_user.id,
+        notes=data.notes,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.post(
@@ -114,26 +102,18 @@ def confirm_receiving(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        transfer = TransferService.confirm_receiving(
-            db=db,
-            transfer_id=transfer_id,
-            received_quantity=data.received_quantity,
-            received_by_user_id=current_user.id,
-            notes=data.notes,
-        )
+    transfer = TransferService.confirm_receiving(
+        db=db,
+        transfer_id=transfer_id,
+        received_quantity=data.received_quantity,
+        received_by_user_id=current_user.id,
+        notes=data.notes,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.post(
@@ -148,25 +128,17 @@ def reject_transfer(
         require_roles(UserRole.MANAGER, UserRole.ADMIN)
     ),
 ):
-    try:
-        transfer = TransferService.reject_transfer(
-            db=db,
-            transfer_id=transfer_id,
-            reviewed_by_user_id=current_user.id,
-            manager_remark=data.manager_remark,
-        )
+    transfer = TransferService.reject_transfer(
+        db=db,
+        transfer_id=transfer_id,
+        reviewed_by_user_id=current_user.id,
+        manager_remark=data.manager_remark,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.post(
@@ -181,25 +153,17 @@ def approve_transfer(
         require_roles(UserRole.MANAGER, UserRole.ADMIN)
     ),
 ):
-    try:
-        transfer = TransferService.approve_transfer(
-            db=db,
-            transfer_id=transfer_id,
-            approved_by_user_id=current_user.id,
-            manager_remark=data.manager_remark,
-        )
+    transfer = TransferService.approve_transfer(
+        db=db,
+        transfer_id=transfer_id,
+        approved_by_user_id=current_user.id,
+        manager_remark=data.manager_remark,
+    )
 
-        db.commit()
-        db.refresh(transfer)
+    db.commit()
+    db.refresh(transfer)
 
-        return transfer
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer
 
 
 @router.get(
@@ -393,28 +357,19 @@ def add_transfer_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    try:
-        transfer_attachment = (
-            TransferAttachmentService.add_attachment(
-                db=db,
-                transfer_id=transfer_id,
-                attachment_id=data.attachment_id,
-                created_by_user_id=current_user.id,
-            )
+    transfer_attachment = (
+        TransferAttachmentService.add_attachment(
+            db=db,
+            transfer_id=transfer_id,
+            attachment_id=data.attachment_id,
+            created_by_user_id=current_user.id,
         )
+    )
 
-        db.commit()
-        db.refresh(transfer_attachment)
+    db.commit()
+    db.refresh(transfer_attachment)
 
-        return transfer_attachment
-
-    except ValueError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    return transfer_attachment
 
 
 @router.get(
@@ -480,17 +435,10 @@ def admin_void_transfer(
 
     if dry_run:
         return preview_response(db, action)
-    try:
-        transfer = action()
-        db.commit()
-        db.refresh(transfer)
-        return transfer
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    transfer = action()
+    db.commit()
+    db.refresh(transfer)
+    return transfer
 
 
 @router.post(
@@ -576,15 +524,8 @@ def admin_correct_transfer(
 
     if dry_run:
         return preview_response(db, action)
-    try:
-        corrected = action()
-        db.commit()
-        db.refresh(corrected)
-        return corrected
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
+    corrected = action()
+    db.commit()
+    db.refresh(corrected)
+    return corrected
 
