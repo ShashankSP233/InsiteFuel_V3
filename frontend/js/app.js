@@ -10,6 +10,7 @@ let me,
   projects = [],
   sites = [],
   vessels = [],
+  vesselTypes = [],
   equipment = [],
   currentUsers = [],
   activeShift,
@@ -350,11 +351,12 @@ function populateFuelSources() {
 }
 
 async function loadMaster() {
-  [projects, sites, vessels, equipment, ] = await Promise.all([
+  [projects, sites, vessels, equipment, vesselTypes] = await Promise.all([
     api("/api/projects"),
     api("/api/sites"),
     api("/api/vessels"),
     api("/api/equipment"),
+    api("/api/vessel-types"),
   ]);
 
   // Existing application dropdowns
@@ -3677,6 +3679,23 @@ async function downloadExport(type) {
 
 function renderMasters() {
   // -----------------------------
+  // VESSEL TYPES (admin only)
+  // -----------------------------
+  table(
+    "vesselTypesList",
+    ["Type", "Vessels using it", "Status"],
+    vesselTypes.map((x) => [
+      esc(x.name),
+      x.vessel_count,
+      `<button
+        class="btn btn-sm ${x.is_active ? "btn-success" : "btn-danger"}"
+        onclick="toggleVesselTypeActive(${x.id}, ${x.is_active})">
+        ${x.is_active ? "Active" : "Inactive"}
+      </button>`,
+    ]),
+  );
+
+  // -----------------------------
   // PROJECTS
   // -----------------------------
   table(
@@ -4034,6 +4053,42 @@ async function saveProject(id) {
   }
 }
 
+
+async function createVesselType() {
+  try {
+    const name = $("masterVesselTypeName").value.trim();
+    if (!name) throw Error("Enter a vessel type name.");
+    await api("/api/vessel-types", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    $("masterVesselTypeName").value = "";
+    message(`Vessel type "${name}" added.`, "success");
+    await loadMaster();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
+
+async function toggleVesselTypeActive(id, currentlyActive) {
+  const type = vesselTypes.find((x) => Number(x.id) === Number(id));
+  if (!type) return;
+  const action = currentlyActive ? "Deactivate" : "Activate";
+  const note = currentlyActive
+    ? "\n\nIt will no longer be offered for new vessels. Vessels already using it keep it."
+    : "";
+  if (!confirm(`${action} vessel type "${type.name}"?${note}`)) return;
+  try {
+    await api(`/api/vessel-types/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ is_active: !currentlyActive }),
+    });
+    message(`Vessel type "${type.name}" is now ${currentlyActive ? "inactive" : "active"}.`, "success");
+    await loadMaster();
+  } catch (e) {
+    message(e.message, "error");
+  }
+}
 
 async function toggleProjectActive(id, currentlyActive) {
   const project = projects.find(
@@ -4410,19 +4465,13 @@ async function toggleSiteActive(id, currentlyActive) {
 // ============================================================
 // VESSELS
 // ============================================================
-const VESSEL_TYPES = [
-  "Dredger",
-  "Tug Boat",
-  "Survey Boat",
-  "House Boat",
-  "Wooden Boat",
-  "Steel Boat",
-  "Fiber Boat",
-  "Dredge Pump Boat",
-  "Tanker",
-  "Pontoon",
-  "Hopper Barge",
-];
+// Active vessel types from the admin-managed master list. `current` keeps a
+// vessel's existing type selectable even after that type is deactivated.
+function vesselTypeNames(current = "") {
+  const names = vesselTypes.filter((t) => t.is_active).map((t) => t.name);
+  if (current && !names.includes(current)) names.push(current);
+  return names;
+}
 
 
 function addVessel() {
@@ -4444,7 +4493,7 @@ function addVessel() {
     )
     .join("");
 
-  const typeOptions = VESSEL_TYPES
+  const typeOptions = vesselTypeNames()
     .map(
       (type) =>
         `<option value="${esc(type)}">${esc(type)}</option>`,
@@ -4694,7 +4743,7 @@ async function editVessel(id) {
     )
     .join("");
 
-  const typeOptions = VESSEL_TYPES
+  const typeOptions = vesselTypeNames(vessel.vessel_type)
     .map(
       (type) =>
         `<option

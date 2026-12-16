@@ -1,22 +1,11 @@
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
-VesselType = Literal[
-    "Dredger",
-    "Tug Boat",
-    "Survey Boat",
-    "House Boat",
-    "Wooden Boat",
-    "Steel Boat",
-    "Fiber Boat",
-    "Dredge Pump Boat",
-    "Tanker",
-    "Hopper Barge",
-    "Pontoon",
-]
+# Allowed values are admin-managed in the vessel_types table and checked in
+# vessel_service; the schema only bounds the length.
+VesselType = Annotated[str, Field(min_length=1, max_length=50)]
 
 
 class VesselCreate(BaseModel):

@@ -7,21 +7,9 @@ from backend.models.project import Project
 from backend.models.site import Site
 from backend.models.vessel import Vessel
 from backend.services.audit_service import AuditService
+from backend.services.vessel_type_service import is_active_vessel_type
 
 
-ALLOWED_VESSEL_TYPES = {
-    "Dredger",
-    "Tug Boat",
-    "Survey Boat",
-    "House Boat",
-    "Wooden Boat",
-    "Steel Boat",
-    "Fiber Boat",
-    "Dredge Pump Boat",
-    "Tanker",
-    "Hopper Barge",
-    "Pontoon",
-}
 
 
 def get_vessel_by_id(
@@ -131,7 +119,7 @@ def create_vessel(
         site_id=site_id,
     )
 
-    if vessel_type not in ALLOWED_VESSEL_TYPES:
+    if not is_active_vessel_type(db, vessel_type):
         raise ValueError(
             f"Invalid vessel type '{vessel_type}'."
         )
@@ -315,7 +303,10 @@ def update_vessel(
         vessel.code = code
 
     if vessel_type is not None:
-        if vessel_type not in ALLOWED_VESSEL_TYPES:
+        if (
+            vessel_type != vessel.vessel_type
+            and not is_active_vessel_type(db, vessel_type)
+        ):
             raise ValueError(
                 f"Invalid vessel type '{vessel_type}'."
             )

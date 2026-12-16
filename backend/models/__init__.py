@@ -1,6 +1,7 @@
 from backend.models.user import User
 from backend.models.project import Project
 from backend.models.vessel import Vessel
+from backend.models.vessel_type import VesselType
 from backend.models.equipment import Equipment
 from backend.models.shift import Shift
 from backend.models.fuel import FuelTransaction, FuelTransactionType
@@ -21,6 +22,7 @@ __all__ = [
     "User",
     "Project",
     "Vessel",
+    "VesselType",
     "Equipment",
     "Shift",
     "FuelTransaction",

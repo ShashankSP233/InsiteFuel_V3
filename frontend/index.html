@@ -1099,6 +1099,39 @@
           </div>
 
 
+          <!-- VESSEL TYPES (admin only) -->
+
+          <div class="card admin-only">
+
+            <div class="section-head">
+              <span class="dot"></span>
+              Vessel Types
+            </div>
+
+            <div
+              id="vesselTypesList"
+              class="table-wrap"
+            ></div>
+
+            <div class="grid mt8">
+
+              <div>
+                <label for="masterVesselTypeName">New vessel type</label>
+                <input id="masterVesselTypeName" maxlength="50" placeholder="e.g. Excavator" />
+              </div>
+
+            </div>
+
+            <button
+              class="btn btn-primary mt8"
+              onclick="createVesselType()"
+            >
+              Add Vessel Type
+            </button>
+
+          </div>
+
+
           <!-- VESSELS -->
 
           <div class="card">
