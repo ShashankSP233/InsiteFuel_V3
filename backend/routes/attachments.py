@@ -10,8 +10,8 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
-from backend.dependencies import get_current_user
-from backend.models.user import User
+from backend.dependencies import get_current_user, require_roles
+from backend.models.user import User, UserRole
 from backend.services.attachment_service import AttachmentService
 from backend.models.sounding import Sounding
 
@@ -121,7 +121,7 @@ def download_attachment(
 def delete_attachment(
     attachment_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
     attachment = AttachmentService.get_attachment(
         db=db,

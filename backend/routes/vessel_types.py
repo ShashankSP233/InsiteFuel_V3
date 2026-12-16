@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.dependencies import db_session, get_current_user, require_roles
-from backend.models.user import User
+from backend.models.user import User, UserRole
 from backend.models.vessel_type import VesselType
 from backend.schemas.vessel_type import (
     VesselTypeCreate,
@@ -38,7 +38,7 @@ def get_vessel_types(
 def add_vessel_type(
     payload: VesselTypeCreate,
     db: Session = Depends(db_session),
-    current_user: User = Depends(require_roles()),  # admin only
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
     try:
         row = create_vessel_type(
@@ -59,7 +59,7 @@ def update_vessel_type(
     vessel_type_id: int,
     payload: VesselTypeUpdate,
     db: Session = Depends(db_session),
-    current_user: User = Depends(require_roles()),  # admin only
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
     row = db.get(VesselType, vessel_type_id)
     if row is None:

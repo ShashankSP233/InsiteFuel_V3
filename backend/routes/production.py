@@ -32,7 +32,7 @@ router = APIRouter(
 def create_production(
     data: ProductionCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(UserRole.MANAGER)),
 ):
     try:
         production = ProductionService.create_production(
